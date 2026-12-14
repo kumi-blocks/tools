@@ -75,15 +75,23 @@ jobs:
         with:
           go-version-file: ${{ inputs.go-version == '' && inputs.go-version-file || '' }}
           go-version: ${{ inputs.go-version }}
-          cache: ${{ inputs.go-version == '' }}
-          cache-dependency-path: "**/go.sum"
+          cache: false
+      - &go-cache
+        name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ github.job }}${{ matrix.target && format('-{0}', matrix.target) || '' }}-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: go-${{ github.job }}${{ matrix.target && format('-{0}', matrix.target) || '' }}-${{ runner.os }}-
       - &kumi-cache
         name: Cache kumi tools
         uses: actions/cache@v6
         with:
           path: ~/.cache/kumi
-          key: kumi-cache-${{ runner.os }}-${{ hashFiles('**/Makefile') }}
-          restore-keys: kumi-cache-${{ runner.os }}-
+          key: kumi-cache-${{ github.job }}-${{ runner.os }}-${{ hashFiles('**/Makefile') }}
+          restore-keys: kumi-cache-${{ github.job }}-${{ runner.os }}-
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -108,6 +116,7 @@ jobs:
       - *git-auth
       - *checkout
       - *setup-go
+      - *go-cache
       - *kumi-cache
       - name: make ${{ inputs.test-target }}
         id: test
@@ -147,5 +156,6 @@ jobs:
       - *git-auth
       - *checkout
       - *setup-go
+      - *go-cache
       - *kumi-cache
       - run: make ${{ matrix.target }}
