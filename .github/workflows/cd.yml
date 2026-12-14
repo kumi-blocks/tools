@@ -43,7 +43,7 @@ on:
         default: /etc/rancher/k3s/k3s.yaml
       wait-timeout-minutes:
         type: number
-        default: 15
+        default: 5
       e2e:
         description: run the end-to-end tests (kumi-tools/e2e) on the wait runner after the wait, on push only (PRs do not deploy); a failure turns the run red and never rolls back
         type: boolean
@@ -230,6 +230,9 @@ jobs:
     needs: promote
     runs-on: ${{ fromJSON(inputs.wait-runner) }}
     timeout-minutes: ${{ inputs.wait-timeout-minutes }}
+    concurrency:
+      group: wait-${{ inputs.environment }}-${{ inputs.argocd-app }}
+      cancel-in-progress: true
     steps:
       - name: Wait for ${{ inputs.argocd-app }} to be Synced and Healthy
         env:
