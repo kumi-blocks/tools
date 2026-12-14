@@ -227,14 +227,17 @@ jobs:
           KUBECONFIG: ${{ inputs.wait-kubeconfig }}
           APP: ${{ inputs.argocd-app }}
           REVISION: ${{ needs.promote.outputs.revision }}
+          IMAGES: ${{ inputs.images }}
         run: |
           kubectl -n argocd annotate application "$APP" argocd.argoproj.io/refresh=normal --overwrite >/dev/null
           while true; do
-            state=$(kubectl -n argocd get application "$APP" -o json | jq -r --arg rev "$REVISION" '
-              [ (([.status.sync.revision] + (.status.sync.revisions // [])) | index($rev) != null),
+            state=$(kubectl -n argocd get application "$APP" -o json | jq -r --arg rev "$REVISION" \
+              --arg reg "$REGISTRY" --arg tag "$TAG" --argjson images "$IMAGES" '
+              [ ((([.status.sync.revision] + (.status.sync.revisions // [])) | index($rev) != null)
+                 or (($images | map("\($reg)/\(.name):\($tag)")) - (.status.summary.images // []) | length == 0)),
                 .status.sync.status, .status.health.status, (.status.operationState.phase // "none") ] | @tsv')
             read -r at_rev sync health phase <<<"$state"
-            echo "revision=$at_rev sync=$sync health=$health operation=$phase"
+            echo "deployed=$at_rev sync=$sync health=$health operation=$phase"
             if [ "$at_rev" = true ] && [ "$sync" = Synced ] && [ "$health" = Healthy ] && [ "$phase" != Running ]; then
               echo "Argo CD \`$APP\`: Synced and Healthy at kumi-gitops \`${REVISION:0:7}\`" >> "$GITHUB_STEP_SUMMARY"
               exit 0
