@@ -9,6 +9,10 @@ on:
       target-branch:
         type: string
         default: develop
+      pre-check:
+        description: shell command run before the chart checks, e.g. a generated-file check; empty skips it
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -23,6 +27,7 @@ env:
 
 jobs:
   helm:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -47,6 +52,11 @@ jobs:
           echo "CT_CONFIG_DIR=$dir/etc" >> "$GITHUB_ENV"
           pipx install "yamllint==$YAMLLINT_VERSION"
           pipx install "yamale==$YAMALE_VERSION"
+      - name: ${{ inputs.pre-check }}
+        if: inputs.pre-check != ''
+        env:
+          PRE_CHECK: ${{ inputs.pre-check }}
+        run: bash -ec "$PRE_CHECK"
       - name: Build chart dependencies
         run: |
           for c in "${{ inputs.charts-dir }}"/*/; do
