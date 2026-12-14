@@ -1,0 +1,54 @@
+services:
+  postgres:
+    ports: !override
+      - "${CHAOS_POSTGRES_PORT:-25432}:5432"
+
+  valkey:
+    ports: !reset []
+
+  redpanda:
+    command: !override
+      - redpanda
+      - start
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:${CHAOS_KAFKA_PORT:-29092}
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+      - --mode=dev-container
+      - --smp=1
+      - --default-log-level=warn
+    ports: !override
+      - "${CHAOS_KAFKA_PORT:-29092}:19092"
+
+  redpanda-console:
+    ports: !reset []
+
+  otel-collector:
+    ports: !reset []
+
+  tempo:
+    ports: !reset []
+
+  loki:
+    ports: !reset []
+
+  prometheus:
+    ports: !reset []
+
+  grafana:
+    ports: !reset []
+
+  edge-envoy:
+    ports: !override
+      - "${CHAOS_EDGE_PORT:-28443}:8443"
+
+  edge-torii-authz-api:
+    volumes: !override
+      - ../../tools/chaos/outbox-crash/torii-tenants.chaos.yaml:/config/torii-tenants.yaml:ro
+
+  edge-torii-ratelimit-api:
+    volumes: !override
+      - ../../tools/chaos/outbox-crash/torii-tenants.chaos.yaml:/config/torii-tenants.yaml:ro
+
+  dev-issuer:
+    ports: !reset []

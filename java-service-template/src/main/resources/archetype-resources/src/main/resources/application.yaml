@@ -1,0 +1,16 @@
+#set( $d = '$' )
+spring:
+  application:
+    name: ${d}{OTEL_SERVICE_NAME:kumi-service}
+  datasource:
+    url: ${d}{DATABASE_JDBC_URL:jdbc:postgresql://localhost:5432/kumi}
+    username: ${d}{DATABASE_USER:kumi}
+    password: ${d}{DATABASE_PASSWORD:kumi}
+  flyway:
+    enabled: false
+  threads:
+    virtual:
+      enabled: true
+kumi:
+  events:
+    source: kumi.dev/${block}

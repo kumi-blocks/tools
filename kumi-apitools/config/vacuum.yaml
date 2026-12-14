@@ -1,0 +1,8 @@
+extends: [[vacuum:oas, recommended]]
+rules:
+  camel-case-properties: false
+  component-description: false
+  oas3-missing-example: false
+  oas3-parameter-description: false
+  operation-description: false
+  description-duplication: false
