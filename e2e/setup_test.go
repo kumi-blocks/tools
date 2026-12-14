@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -39,7 +40,7 @@ func readConfig() (config, error) {
 		if host == "" {
 			return "", fmt.Errorf("set KUMI_DEV_HOST or %s", key)
 		}
-		return scheme + "://" + host + ":" + port, nil
+		return scheme + "://" + net.JoinHostPort(host, port), nil
 	}
 	var cfg config
 	var errs []error

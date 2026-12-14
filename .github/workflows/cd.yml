@@ -293,13 +293,23 @@ jobs:
         env:
           KUBECONFIG: ${{ inputs.wait-kubeconfig }}
         run: |
-          KUMI_DEV_HOST=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+          addresses=$(kubectl get nodes -o jsonpath='{range .items[*].status.addresses[*]}{.address}{"\n"}{end}')
+          for address in $addresses; do echo "::add-mask::$address"; done
+          hide_addresses() {
+            local text
+            text=$(cat)
+            for address in $addresses; do text=${text//"$address"/<dev-host>}; done
+            printf '%s\n' "$text"
+          }
+          internal=$(kubectl get nodes -o jsonpath='{range .items[0].status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}')
+          KUMI_DEV_HOST=$(grep -m1 -E '^[0-9.]+$' <<<"$internal" || true)
+          test -n "$KUMI_DEV_HOST" || { echo "::error::the node has no IPv4 InternalIP"; exit 1; }
           export KUMI_DEV_HOST
           set +e
           go test -tags e2e -count=1 -timeout 10m -json . > e2e.json
           status=$?
           set -e
-          jq -j 'select(.Action == "output") | .Output' e2e.json | sed "s/${KUMI_DEV_HOST}/<dev-host>/g"
+          jq -j 'select(.Action == "output") | .Output' e2e.json
           {
             echo "### End-to-end: client -> Torii -> Kura (${{ inputs.environment }})"
             echo
@@ -310,7 +320,7 @@ jobs:
             echo "<details><summary>log</summary>"
             echo
             echo '```'
-            jq -j 'select(.Action == "output" and (.Output | test("^\\s+\\w+_test\\.go:\\d+:|^tenant "))) | .Output' e2e.json | sed "s/${KUMI_DEV_HOST}/<dev-host>/g"
+            jq -j 'select(.Action == "output" and (.Output | test("^\\s+\\w+_test\\.go:\\d+:|^tenant "))) | .Output' e2e.json | hide_addresses
             echo '```'
             echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"

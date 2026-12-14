@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -257,7 +258,9 @@ func TestSuspendedTenantIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := env.hashira.updateStatus(t.Context(), suspended.ID, "active"); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := env.hashira.updateStatus(ctx, suspended.ID, "active"); err != nil {
 			t.Errorf("reactivate %s: %v", suspended.Name, err)
 		}
 	})
