@@ -1,0 +1,151 @@
+name: go-ci
+
+on:
+  workflow_call:
+    inputs:
+      go-version-file:
+        description: go.mod that pins the Go version and toolchain
+        type: string
+        default: go.mod
+      go-version:
+        description: Go version, for repositories without a go.mod
+        type: string
+        default: ""
+      lint-target:
+        type: string
+        default: lint
+      test-target:
+        type: string
+        default: test
+      integration-targets:
+        description: JSON list of make targets that need Docker, e.g. ["test-integration","test-invariants"]
+        type: string
+        default: "[]"
+      setup-buf:
+        type: boolean
+        default: false
+      coverage:
+        description: write a Go coverage profile from the test target and upload it
+        type: boolean
+        default: true
+    secrets:
+      KUMI_CI_APP_ID:
+        required: false
+      KUMI_CI_APP_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  GOLANGCI_LINT_VERSION: v2.15.0
+  BUF_VERSION: 1.75.0
+  GOPRIVATE: github.com/kumi-labs/*
+  GOWORK: "off"
+
+jobs:
+  lint:
+    if: inputs.lint-target != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+    steps:
+      - &app-token
+        id: app-token
+        if: env.KUMI_CI_APP_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.KUMI_CI_APP_ID }}
+          private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
+          owner: kumi-labs
+          permission-contents: read
+      - &git-auth
+        name: Git auth for kumi-labs
+        if: steps.app-token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+        run: git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-labs/".insteadOf "https://github.com/kumi-labs/"
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - &setup-go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ inputs.go-version == '' && inputs.go-version-file || '' }}
+          go-version: ${{ inputs.go-version }}
+          cache: ${{ inputs.go-version == '' }}
+          cache-dependency-path: "**/go.sum"
+      - &kumi-cache
+        name: Cache kumi tools
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/kumi
+          key: kumi-cache-${{ runner.os }}-${{ hashFiles('**/Makefile') }}
+          restore-keys: kumi-cache-${{ runner.os }}-
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          install-only: true
+      - name: Install buf
+        if: inputs.setup-buf
+        uses: bufbuild/buf-action@v1
+        with:
+          version: ${{ env.BUF_VERSION }}
+          setup_only: true
+      - run: make ${{ inputs.lint-target }}
+
+  test:
+    if: inputs.test-target != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+    steps:
+      - *app-token
+      - *git-auth
+      - *checkout
+      - *setup-go
+      - *kumi-cache
+      - name: make ${{ inputs.test-target }}
+        id: test
+        env:
+          COVERAGE: ${{ inputs.coverage && format('{0}/coverage/unit.out', runner.temp) || '' }}
+        run: |
+          if [ -n "$COVERAGE" ]; then
+            mkdir -p "$(dirname "$COVERAGE")"
+            export GOFLAGS="-coverprofile=$COVERAGE"
+          fi
+          make ${{ inputs.test-target }}
+          if [ -s "$COVERAGE" ]; then
+            echo "profile=$COVERAGE" >> "$GITHUB_OUTPUT"
+            total=$(awk 'NR > 1 { n[$1] = $2; if ($3 > 0) c[$1] = 1 } END { for (k in n) { t += n[k]; if (c[k]) h += n[k] } printf "%.1f%%", t ? 100 * h / t : 0 }' "$COVERAGE")
+            echo "Go unit coverage: **${total}**" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload coverage
+        if: steps.test.outputs.profile != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-coverage
+          path: ${{ steps.test.outputs.profile }}
+          retention-days: 14
+
+  integration:
+    if: inputs.integration-targets != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.integration-targets) }}
+    env:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+    steps:
+      - *app-token
+      - *git-auth
+      - *checkout
+      - *setup-go
+      - *kumi-cache
+      - run: make ${{ matrix.target }}

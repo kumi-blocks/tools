@@ -1,0 +1,51 @@
+name: helm-ci
+
+on:
+  workflow_call:
+    inputs:
+      charts-dir:
+        type: string
+        default: charts
+      target-branch:
+        type: string
+        default: develop
+
+permissions:
+  contents: read
+
+env:
+  HELM_VERSION: v4.3.3
+  HELM_UNITTEST_VERSION: v1.3.0
+  CT_VERSION: v3.15.0
+
+jobs:
+  helm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: azure/setup-helm@v5
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Install helm-unittest
+        run: helm plugin install https://github.com/helm-unittest/helm-unittest --version "$HELM_UNITTEST_VERSION" --verify=false
+      - uses: helm/chart-testing-action@v2
+        with:
+          version: ${{ env.CT_VERSION }}
+      - name: Build chart dependencies
+        run: |
+          for c in "${{ inputs.charts-dir }}"/*/; do
+            if grep -q '^dependencies:' "$c/Chart.yaml"; then helm dependency build "$c"; fi
+          done
+      - name: helm lint
+        run: |
+          for c in "${{ inputs.charts-dir }}"/*/; do helm lint --strict "$c"; done
+      - name: ct lint
+        run: ct lint --all --chart-dirs "${{ inputs.charts-dir }}" --target-branch "${{ inputs.target-branch }}" --validate-maintainers=false --check-version-increment=false
+      - name: helm unittest
+        run: |
+          set -- $(find "${{ inputs.charts-dir }}" -mindepth 2 -maxdepth 2 -type d -name tests -exec dirname {} \;)
+          if [ "$#" -gt 0 ]; then helm unittest --strict "$@"; else echo "no chart tests"; fi

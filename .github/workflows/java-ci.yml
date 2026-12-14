@@ -1,0 +1,96 @@
+name: java-ci
+
+on:
+  workflow_call:
+    inputs:
+      java-version:
+        type: string
+        default: "25"
+      make-targets:
+        description: make targets to run, in order
+        type: string
+        default: java-test
+      go-version-file:
+        description: set this (or go-version) when the build runs Go tools, e.g. kumi-apitools
+        type: string
+        default: ""
+      go-version:
+        type: string
+        default: ""
+    secrets:
+      KUMI_CI_APP_ID:
+        required: false
+      KUMI_CI_APP_PRIVATE_KEY:
+        required: false
+      KUMI_PACKAGES_TOKEN:
+        description: classic token with read:packages; without it the job reads GitHub Packages with GITHUB_TOKEN
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  GOPRIVATE: github.com/kumi-labs/*
+  GOWORK: "off"
+
+jobs:
+  java:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+      KUMI_MAVEN_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN || github.token }}
+    steps:
+      - id: app-token
+        if: env.KUMI_CI_APP_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.KUMI_CI_APP_ID }}
+          private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
+          owner: kumi-labs
+          permission-contents: read
+      - name: Git auth for kumi-labs
+        if: steps.app-token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+        run: git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-labs/".insteadOf "https://github.com/kumi-labs/"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+          cache: maven
+          server-id: github-kumi
+          server-username-env-var: GITHUB_ACTOR
+          server-password-env-var: KUMI_MAVEN_TOKEN
+      - if: inputs.go-version-file != '' || inputs.go-version != ''
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+          go-version: ${{ inputs.go-version }}
+          cache: false
+      - name: Cache kumi tools
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/kumi
+          key: kumi-cache-${{ runner.os }}-${{ hashFiles('**/Makefile') }}
+          restore-keys: kumi-cache-${{ runner.os }}-
+      - name: make ${{ inputs.make-targets }}
+        run: make ${{ inputs.make-targets }}
+      - name: Coverage summary
+        if: always()
+        run: |
+          for f in $(find . -path '*/target/site/jacoco/jacoco.csv' -not -path './.git/*'); do
+            awk -F, -v m="$(dirname "$(dirname "$(dirname "$(dirname "$f")")")")" 'NR > 1 { miss += $8; cov += $9 } END { if (miss + cov) printf "JaCoCo line coverage %s: **%.1f%%**\n", m, 100 * cov / (miss + cov) }' "$f" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jacoco
+          path: "**/target/site/jacoco/"
+          if-no-files-found: ignore
+          retention-days: 14
