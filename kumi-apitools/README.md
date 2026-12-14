@@ -5,18 +5,18 @@ Ferramentas e regras de contrato que todo repo com API ou catálogo de erros usa
 ```
 VERSION              versão deste pacote; o api.mk recusa uma cópia diferente do pin
 mk/api.mk            alvos api-* (include)
-mk/versions.mk       versões fixas de protoc-gen-go, protoc-gen-go-grpc, oapi-codegen, oasdiff e vacuum
+mk/versions.mk       versões fixas de protoc-gen-go, protoc-gen-go-grpc, oapi-codegen, oasdiff e vacuum, e o sha256 dos binários de release
 config/buf.yaml      regras do buf (lint STANDARD, breaking FILE)
 config/vacuum.yaml   regras do lint de OpenAPI
 cmd/errgen/          valida, numera e gera os catálogos de erro (Go, Java, kumi-core)
 cmd/apidocs/         monta a spec do produto e o catálogo de erros (bundle) e atualiza o manifesto (bump)
-scripts/             breaking.sh, generate-go.sh, release.sh, chamados pelo api.mk
+scripts/             breaking.sh, generate-go.sh, install-release.sh, release.sh, chamados pelo api.mk
 ```
 
 ## Uso num serviço
 
 ```make
-APITOOLS_VERSION := 0.1.0
+APITOOLS_VERSION := 0.1.1
 APITOOLS_REPO ?= https://github.com/kumi-labs/kumi-tools.git
 APITOOLS_CACHE := $(HOME)/.cache/kumi/tools/apitools-$(APITOOLS_VERSION)
 APITOOLS_DIR ?= $(or $(wildcard ../../tools/kumi-apitools),$(APITOOLS_CACHE)/kumi-apitools)
@@ -29,7 +29,7 @@ $(APITOOLS_DIR)/mk/api.mk:
 	git clone --quiet --depth 1 --branch kumi-apitools/v$(APITOOLS_VERSION) $(APITOOLS_REPO) $(APITOOLS_CACHE)
 ```
 
-Na pasta de trabalho vale o checkout local; fora dela, o Makefile clona a tag `kumi-apitools/v<versão>` do `kumi-tools` para o cache. Com `KUMI_CORE_VERSION`, o `api.mk` usa o `errors.yaml` do `kumi-core` como base: o local, se houver, ou o da tag `v<versão>`.
+Na pasta de trabalho vale o checkout local; fora dela, o Makefile clona a tag `kumi-apitools/v<versão>` do `kumi-tools` para o cache. O vacuum e o oasdiff vêm do binário da release no GitHub, conferido contra o sha256 fixado no `versions.mk` (macOS arm64/x86_64, Linux amd64/arm64); checksum diferente falha. Em plataforma sem sha256 fixado, o `api.mk` cai no `go install`. Para trocar a versão, atualize a versão e os sha256 a partir do `checksums.txt` da release. Com `KUMI_CORE_VERSION`, o `api.mk` usa o `errors.yaml` do `kumi-core` como base: o local, se houver, ou o da tag `v<versão>`.
 
 | Alvo | O que faz |
 |---|---|

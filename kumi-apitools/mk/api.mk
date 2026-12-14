@@ -35,24 +35,47 @@ api_join = $(subst $(api_space),$(api_comma),$(strip $(1)))
 
 ERRGEN := $(API_BIN)/errgen
 APIDOCS := $(API_BIN)/apidocs
+VACUUM := $(API_BIN)/vacuum
+OASDIFF := $(API_BIN)/oasdiff
 ERRGEN_BASE := $(if $(strip $(API_BASE_ERRORS)),-base $(call api_join,$(API_BASE_ERRORS)))
 ERRGEN_REFS := $(if $(strip $(API_OPENAPI)),-refs $(call api_join,$(API_OPENAPI)))
 APITOOLS_SOURCES := $(shell find $(APITOOLS_DIR)/cmd $(APITOOLS_DIR)/internal -name '*.go' -not -name '*_test.go') $(APITOOLS_DIR)/go.mod
+
+API_OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
+API_ARCH := $(patsubst aarch64,arm64,$(patsubst amd64,x86_64,$(shell uname -m)))
+VACUUM_PLATFORM := $(API_OS)_$(API_ARCH)
+OASDIFF_PLATFORM := $(if $(filter darwin,$(API_OS)),darwin_all,$(API_OS)_$(patsubst x86_64,amd64,$(API_ARCH)))
+VACUUM_SHA256 := $(VACUUM_SHA256_$(VACUUM_PLATFORM))
+OASDIFF_SHA256 := $(OASDIFF_SHA256_$(OASDIFF_PLATFORM))
+VACUUM_URL := https://github.com/daveshanley/vacuum/releases/download/$(VACUUM_VERSION)/vacuum_$(VACUUM_VERSION:v%=%)_$(VACUUM_PLATFORM).tar.gz
+OASDIFF_URL := https://github.com/oasdiff/oasdiff/releases/download/$(OASDIFF_VERSION)/oasdiff_$(OASDIFF_VERSION:v%=%)_$(OASDIFF_PLATFORM).tar.gz
 
 API_ENV := API_BIN=$(API_BIN) API_CONFIG=$(API_CONFIG) API_PROTO_DIR="$(API_PROTO_DIR)" API_OPENAPI="$(strip $(API_OPENAPI))" API_OPENAPI_DIR="$(API_OPENAPI_DIR)" API_JAVA_POM="$(API_JAVA_POM)" \
 	API_ERRORS="$(API_ERRORS)" API_GO_DIR="$(API_GO_DIR)" API_RELEASE_TAG='$(API_RELEASE_TAG)' API_BLOCK="$(API_BLOCK)" ERRGEN=$(ERRGEN)
 
 .PHONY: api-tools api-lint api-breaking api-generate api-generate-java api-build api-check-gen api-release
 
-api-tools: $(API_BIN)/.installed $(ERRGEN) $(APIDOCS)
+api-tools: $(API_BIN)/.installed $(VACUUM) $(OASDIFF) $(ERRGEN) $(APIDOCS)
 
 $(API_BIN)/.installed: $(APITOOLS_DIR)/mk/versions.mk
 	GOWORK=off GOBIN=$(API_BIN) go install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
 	GOWORK=off GOBIN=$(API_BIN) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
 	GOWORK=off GOBIN=$(API_BIN) go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION)
-	GOWORK=off GOBIN=$(API_BIN) go install github.com/oasdiff/oasdiff@$(OASDIFF_VERSION)
-	GOWORK=off GOBIN=$(API_BIN) go install github.com/daveshanley/vacuum@$(VACUUM_VERSION)
 	@touch $@
+
+$(VACUUM): $(APITOOLS_DIR)/mk/versions.mk
+ifneq ($(VACUUM_SHA256),)
+	$(API_SCRIPTS)/install-release.sh $(VACUUM_URL) $(VACUUM_SHA256) vacuum $(API_BIN)
+else
+	GOWORK=off GOBIN=$(API_BIN) go install github.com/daveshanley/vacuum@$(VACUUM_VERSION)
+endif
+
+$(OASDIFF): $(APITOOLS_DIR)/mk/versions.mk
+ifneq ($(OASDIFF_SHA256),)
+	$(API_SCRIPTS)/install-release.sh $(OASDIFF_URL) $(OASDIFF_SHA256) oasdiff $(API_BIN)
+else
+	GOWORK=off GOBIN=$(API_BIN) go install github.com/oasdiff/oasdiff@$(OASDIFF_VERSION)
+endif
 
 $(ERRGEN): $(APITOOLS_SOURCES)
 	GOWORK=off go -C $(APITOOLS_DIR) build -o $(ERRGEN) ./cmd/errgen
@@ -66,7 +89,7 @@ ifneq ($(strip $(API_PROTO_DIR)),)
 	buf format $(API_PROTO_DIR) --diff --exit-code
 endif
 ifneq ($(strip $(API_OPENAPI)),)
-	$(API_BIN)/vacuum lint -r $(API_CONFIG)/vacuum.yaml -b -d --fail-severity warn $(API_OPENAPI)
+	$(VACUUM) lint -r $(API_CONFIG)/vacuum.yaml -b -d --fail-severity warn $(API_OPENAPI)
 endif
 ifneq ($(strip $(API_ERRORS)),)
 	$(ERRGEN) -catalog $(API_ERRORS) $(ERRGEN_BASE) $(ERRGEN_REFS)
