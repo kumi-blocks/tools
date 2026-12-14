@@ -44,3 +44,23 @@ make lint test
 ```bash
 make java-test
 ```
+
+## CI e CD reutilizáveis
+
+Os workflows de `.github/workflows` são chamados pelo `ci.yml` de cada repositório:
+
+| Workflow | O que faz |
+|---|---|
+| `go-ci.yml` | job `check` (lint e testes de unidade no mesmo runner, com cache de módulos, build e golangci-lint) e `integration` (alvos com Docker, em matriz) |
+| `java-ci.yml` | build e testes Maven |
+| `helm-ci.yml` | lint e testes dos charts |
+| `cd.yml` | constrói a imagem; no push na `develop` também publica, grava a tag no `kumi-gitops`, espera o Argo CD e roda o e2e |
+
+### Regra de merge
+
+Lint e testes rodam só no PR. O push na `develop` (e na `main`) só constrói e publica a imagem e promove o ambiente: não repete as verificações do PR (ADR-0022, C3). Por isso, antes de cada merge, quem faz o merge:
+
+1. atualiza o branch do PR com a `develop`;
+2. só faz o merge com o CI do PR verde nesse commit, ou com uma verificação local equivalente registrada no PR.
+
+Um PR desatualizado ou vermelho não entra: nenhum CI depois do merge pega o que ele quebrar.

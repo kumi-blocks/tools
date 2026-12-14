@@ -44,10 +44,10 @@ env:
   GOWORK: "off"
 
 jobs:
-  lint:
-    if: inputs.lint-target != ''
+  check:
+    if: github.event_name != 'push' && (inputs.lint-target != '' || inputs.test-target != '')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
     steps:
@@ -92,7 +92,15 @@ jobs:
           path: ~/.cache/kumi
           key: kumi-cache-${{ github.job }}-${{ runner.os }}-${{ hashFiles('**/Makefile') }}
           restore-keys: kumi-cache-${{ github.job }}-${{ runner.os }}-
+      - name: Cache golangci-lint
+        if: inputs.lint-target != ''
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-${{ env.GOLANGCI_LINT_VERSION }}-${{ runner.os }}-${{ hashFiles('**/go.sum', '**/.golangci.yml', '**/.golangci.yaml') }}
+          restore-keys: golangci-lint-${{ env.GOLANGCI_LINT_VERSION }}-${{ runner.os }}-
       - name: Install golangci-lint
+        if: inputs.lint-target != ''
         uses: golangci/golangci-lint-action@v9
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
@@ -103,23 +111,12 @@ jobs:
         with:
           version: ${{ env.BUF_VERSION }}
           setup_only: true
-      - run: make ${{ inputs.lint-target }}
-
-  test:
-    if: inputs.test-target != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
-    steps:
-      - *app-token
-      - *git-auth
-      - *checkout
-      - *setup-go
-      - *go-cache
-      - *kumi-cache
+      - name: make ${{ inputs.lint-target }}
+        if: inputs.lint-target != ''
+        run: make ${{ inputs.lint-target }}
       - name: make ${{ inputs.test-target }}
         id: test
+        if: inputs.test-target != ''
         env:
           COVERAGE: ${{ inputs.coverage && format('{0}/coverage/unit.out', runner.temp) || '' }}
         run: |
@@ -142,7 +139,7 @@ jobs:
           retention-days: 14
 
   integration:
-    if: inputs.integration-targets != '[]'
+    if: github.event_name != 'push' && inputs.integration-targets != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
