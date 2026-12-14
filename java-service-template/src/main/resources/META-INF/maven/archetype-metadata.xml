@@ -30,6 +30,8 @@
       <directory>src/main/resources</directory>
       <includes>
         <include>application.yaml</include>
+        <include>application-local.yaml</include>
+        <include>application-dev.yaml</include>
       </includes>
     </fileSet>
     <fileSet filtered="false" encoding="UTF-8">

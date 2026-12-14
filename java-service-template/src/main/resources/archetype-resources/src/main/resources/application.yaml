@@ -2,6 +2,8 @@
 spring:
   application:
     name: ${d}{OTEL_SERVICE_NAME:kumi-service}
+  profiles:
+    active: ${d}{KUMI_ENV:}
   datasource:
     url: ${d}{DATABASE_JDBC_URL:jdbc:postgresql://localhost:5432/kumi}
     username: ${d}{DATABASE_USER:kumi}

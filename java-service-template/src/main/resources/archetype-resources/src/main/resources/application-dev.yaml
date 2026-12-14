@@ -1,0 +1,11 @@
+# KUMI_ENV=dev: runs in the dev k3s cluster. The chart's ConfigMaps and Secrets override any of these.
+# Keys are the environment variables the service reads, so a real environment variable always wins.
+DEPLOYMENT_ENV: dev
+DATABASE_JDBC_URL: jdbc:postgresql://kumi-pg-rw.kumi-infra.svc.cluster.local:5432/${block}
+KAFKA_BROKERS: redpanda.kumi-infra.svc.cluster.local:9092
+OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.kumi-observability.svc.cluster.local:4318
+AUTH_JWKS_URL: http://dev-issuer:8085/.well-known/jwks.json
+AUTH_ISSUER: http://dev-issuer:8085
+AUTH_AUDIENCE: ${block}
+TENANCY_MODE: shared
+TENANCY_TENANTS: 01990000-0000-7000-8000-00000000000a=${block}_acme,01990000-0000-7000-8000-00000000000b=${block}_globex

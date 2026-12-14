@@ -1,4 +1,4 @@
-.PHONY: test build image java-format
+.PHONY: test build image java-format run
 
 export JAVA_HOME := $(or $(shell /usr/libexec/java_home -v 25 2>/dev/null),$(JAVA_HOME))
 
@@ -9,6 +9,10 @@ test:
 
 build:
 	mvn -B -DskipTests package
+
+run: export KUMI_ENV ?= local
+run: build
+	java -jar target/${artifactId}.jar
 
 image: build
 	docker build -t kumi/${artifactId}:dev .
