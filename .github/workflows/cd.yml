@@ -44,6 +44,14 @@ on:
       wait-timeout-minutes:
         type: number
         default: 15
+      e2e:
+        description: run the end-to-end tests (kumi-tools/e2e) on the wait runner after the wait, on push only (PRs do not deploy); a failure turns the run red and never rolls back
+        type: boolean
+        default: true
+      e2e-ref:
+        description: kumi-tools ref the end-to-end tests come from
+        type: string
+        default: develop
     secrets:
       KUMI_CI_APP_ID:
         required: false
@@ -248,3 +256,62 @@ jobs:
             fi
             sleep 10
           done
+
+  e2e:
+    if: github.event_name == 'push' && inputs.e2e && inputs.argocd-app != ''
+    needs: wait
+    runs-on: ${{ fromJSON(inputs.wait-runner) }}
+    timeout-minutes: 15
+    concurrency:
+      group: e2e-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+    steps:
+      - id: app-token
+        if: env.KUMI_CI_APP_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.KUMI_CI_APP_ID }}
+          private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
+          owner: kumi-labs
+          repositories: kumi-tools
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: kumi-labs/kumi-tools
+          ref: ${{ inputs.e2e-ref }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
+          path: kumi-tools
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: kumi-tools/e2e/go.mod
+          cache: false
+      - name: Client -> Torii -> Kura end-to-end
+        working-directory: kumi-tools/e2e
+        env:
+          KUBECONFIG: ${{ inputs.wait-kubeconfig }}
+        run: |
+          KUMI_DEV_HOST=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+          export KUMI_DEV_HOST
+          set +e
+          go test -tags e2e -count=1 -timeout 10m -json . > e2e.json
+          status=$?
+          set -e
+          jq -j 'select(.Action == "output") | .Output' e2e.json | sed "s/${KUMI_DEV_HOST}/<dev-host>/g"
+          {
+            echo "### End-to-end: client -> Torii -> Kura (${{ inputs.environment }})"
+            echo
+            echo "| Test | Result | Seconds |"
+            echo "|---|---|---|"
+            jq -r 'select(.Test != null and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | "| \(.Test) | \(.Action) | \(.Elapsed) |"' e2e.json
+            echo
+            echo "<details><summary>log</summary>"
+            echo
+            echo '```'
+            jq -j 'select(.Action == "output" and (.Output | test("^\\s+\\w+_test\\.go:\\d+:|^tenant "))) | .Output' e2e.json | sed "s/${KUMI_DEV_HOST}/<dev-host>/g"
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status

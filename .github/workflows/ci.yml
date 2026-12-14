@@ -54,7 +54,7 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
         run: |
           if [ -z "${BASE//0/}" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then changed=true
-          elif git diff --quiet "$BASE" HEAD -- dev-issuer .github/workflows/cd.yml; then changed=false
+          elif git diff --quiet "$BASE" HEAD -- dev-issuer e2e .github/workflows/cd.yml; then changed=false
           else changed=true; fi
           echo "dev-issuer=$changed" >> "$GITHUB_OUTPUT"
 
@@ -69,4 +69,5 @@ jobs:
       images: '[{"name": "dev-issuer", "context": "dev-issuer", "build-secret": false}]'
       gitops-file: environments/dev/dev-issuer/image.yaml
       argocd-app: dev-dev-issuer
+      e2e-ref: ${{ github.event.pull_request.head.sha || github.sha }}
     secrets: inherit
