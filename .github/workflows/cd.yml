@@ -1,0 +1,246 @@
+name: cd
+
+on:
+  workflow_call:
+    inputs:
+      images:
+        description: 'JSON list of images to build, e.g. [{"name":"core-kura","target":"service"}]. Optional keys: context (default "."), target, build-secret (default true)'
+        type: string
+        required: true
+      environment:
+        type: string
+        default: dev
+      gitops-file:
+        description: file in kumi-gitops that holds the image tag, e.g. environments/dev/core-kura/image.yaml
+        type: string
+        required: true
+      tag-paths:
+        description: space-separated yq paths in gitops-file set to the new tag
+        type: string
+        default: .image.tag
+      prebuild-target:
+        description: make target that prepares the Docker context (e.g. the Kagi jar); empty skips it
+        type: string
+        default: ""
+      java-version:
+        description: set with prebuild-target when it runs Maven
+        type: string
+        default: ""
+      go-version:
+        description: set with prebuild-target when it runs Go tools, e.g. kumi-apitools
+        type: string
+        default: ""
+      argocd-app:
+        description: Argo CD Application to wait for (Synced and Healthy at the new commit); empty skips the wait
+        type: string
+        default: ""
+      wait-runner:
+        description: JSON runs-on of the runner that reaches the cluster
+        type: string
+        default: '["self-hosted", "linux"]'
+      wait-kubeconfig:
+        type: string
+        default: /etc/rancher/k3s/k3s.yaml
+      wait-timeout-minutes:
+        type: number
+        default: 15
+    secrets:
+      KUMI_CI_APP_ID:
+        required: false
+      KUMI_CI_APP_PRIVATE_KEY:
+        required: false
+      KUMI_PACKAGES_TOKEN:
+        required: false
+      KUMI_GITOPS_APP_ID:
+        description: GitHub App with Contents write installed only on kumi-gitops
+        required: false
+      KUMI_GITOPS_APP_PRIVATE_KEY:
+        required: false
+    outputs:
+      tag:
+        value: ${{ jobs.promote.outputs.tag }}
+      gitops-revision:
+        value: ${{ jobs.promote.outputs.revision }}
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io/kumi-labs
+  TAG: ${{ github.event.pull_request.head.sha || github.sha }}
+  GOPRIVATE: github.com/kumi-labs/*
+  GOWORK: "off"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: true
+      matrix:
+        image: ${{ fromJSON(inputs.images) }}
+    env:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+      KUMI_MAVEN_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN || github.token }}
+    steps:
+      - id: app-token
+        if: env.KUMI_CI_APP_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.KUMI_CI_APP_ID }}
+          private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
+          owner: kumi-labs
+          permission-contents: read
+      - name: Git auth for kumi-labs
+        if: steps.app-token.outputs.token != '' && inputs.prebuild-target != ''
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+        run: git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-labs/".insteadOf "https://github.com/kumi-labs/"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - if: inputs.java-version != ''
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+          cache: maven
+          server-id: github-kumi
+          server-username-env-var: GITHUB_ACTOR
+          server-password-env-var: KUMI_MAVEN_TOKEN
+      - if: inputs.go-version != ''
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ inputs.go-version }}
+          cache: false
+      - name: make ${{ inputs.prebuild-target }}
+        if: inputs.prebuild-target != ''
+        run: make ${{ inputs.prebuild-target }}
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push ${{ matrix.image.name }}:${{ env.TAG }}
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.image.context || '.' }}
+          target: ${{ matrix.image.target || '' }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/${{ matrix.image.name }}:${{ env.TAG }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.TAG }}
+          build-args: VERSION=${{ env.TAG }}
+          secrets: ${{ matrix.image['build-secret'] != false && format('github_token={0}', steps.app-token.outputs.token) || '' }}
+          cache-from: type=gha,scope=${{ matrix.image.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
+
+  promote:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: kumi-gitops-${{ inputs.environment }}-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.commit.outputs.tag }}
+      revision: ${{ steps.commit.outputs.revision }}
+    steps:
+      - name: Check the kumi-gitops App secrets
+        env:
+          APP_ID: ${{ secrets.KUMI_GITOPS_APP_ID }}
+        run: test -n "$APP_ID" || { echo "::error::set KUMI_GITOPS_APP_ID and KUMI_GITOPS_APP_PRIVATE_KEY in this repository"; exit 1; }
+      - id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.KUMI_GITOPS_APP_ID }}
+          private-key: ${{ secrets.KUMI_GITOPS_APP_PRIVATE_KEY }}
+          owner: kumi-labs
+          repositories: kumi-gitops
+          permission-contents: write
+      - uses: actions/checkout@v7
+        with:
+          repository: kumi-labs/kumi-gitops
+          ref: develop
+          token: ${{ steps.app-token.outputs.token }}
+          path: kumi-gitops
+      - name: Commit ${{ env.TAG }} to ${{ inputs.gitops-file }}
+        id: commit
+        working-directory: kumi-gitops
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          FILE: ${{ inputs.gitops-file }}
+          PATHS: ${{ inputs.tag-paths }}
+          SOURCE: ${{ github.repository }}
+          EVENT: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || github.ref_name }}"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          user_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" -q .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          set_tag() {
+            for p in $PATHS; do yq -i "${p} = strenv(TAG)" "$FILE"; done
+          }
+          set_tag
+          if git diff --quiet; then
+            echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "$FILE already at $TAG" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit -qam "${{ inputs.environment }}: ${SOURCE#*/} ${TAG:0:7}" -m "From ${SOURCE}@${TAG} (${EVENT})." -m "Run: ${RUN_URL}"
+          for attempt in 1 2 3 4 5; do
+            if git push -q origin HEAD:develop; then
+              revision=$(git rev-parse HEAD)
+              echo "revision=$revision" >> "$GITHUB_OUTPUT"
+              echo "kumi-gitops: [\`${revision:0:7}\`](https://github.com/kumi-labs/kumi-gitops/commit/$revision) sets \`$FILE\` to \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "push rejected, rebasing on develop ($attempt)" >&2
+            sleep $((attempt * 3))
+            git fetch -q origin develop
+            git reset -q --hard origin/develop
+            set_tag
+            if git diff --quiet; then
+              echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git commit -qam "${{ inputs.environment }}: ${SOURCE#*/} ${TAG:0:7}" -m "From ${SOURCE}@${TAG} (${EVENT})." -m "Run: ${RUN_URL}"
+          done
+          exit 1
+
+  wait:
+    if: inputs.argocd-app != ''
+    needs: promote
+    runs-on: ${{ fromJSON(inputs.wait-runner) }}
+    timeout-minutes: ${{ inputs.wait-timeout-minutes }}
+    steps:
+      - name: Wait for ${{ inputs.argocd-app }} to be Synced and Healthy
+        env:
+          KUBECONFIG: ${{ inputs.wait-kubeconfig }}
+          APP: ${{ inputs.argocd-app }}
+          REVISION: ${{ needs.promote.outputs.revision }}
+        run: |
+          kubectl -n argocd annotate application "$APP" argocd.argoproj.io/refresh=normal --overwrite >/dev/null
+          while true; do
+            state=$(kubectl -n argocd get application "$APP" -o json | jq -r --arg rev "$REVISION" '
+              [ (([.status.sync.revision] + (.status.sync.revisions // [])) | index($rev) != null),
+                .status.sync.status, .status.health.status, (.status.operationState.phase // "none") ] | @tsv')
+            read -r at_rev sync health phase <<<"$state"
+            echo "revision=$at_rev sync=$sync health=$health operation=$phase"
+            if [ "$at_rev" = true ] && [ "$sync" = Synced ] && [ "$health" = Healthy ] && [ "$phase" != Running ]; then
+              echo "Argo CD \`$APP\`: Synced and Healthy at kumi-gitops \`${REVISION:0:7}\`" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [ "$phase" = Failed ] || [ "$phase" = Error ]; then
+              kubectl -n argocd get application "$APP" -o jsonpath='{.status.operationState.message}{"\n"}'
+            fi
+            sleep 10
+          done
