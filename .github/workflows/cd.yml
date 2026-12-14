@@ -137,7 +137,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.TAG }}
           build-args: VERSION=${{ env.TAG }}
-          secrets: ${{ matrix.image['build-secret'] != false && format('github_token={0}', steps.app-token.outputs.token) || '' }}
+          secrets: ${{ format('{0}', matrix.image['build-secret']) != 'false' && format('github_token={0}', steps.app-token.outputs.token) || '' }}
           cache-from: type=gha,scope=${{ matrix.image.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
 
