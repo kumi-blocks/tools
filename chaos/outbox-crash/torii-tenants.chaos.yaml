@@ -1,5 +1,0 @@
-# The chaos burst measures the outbox, not quotas: its tenant gets a plan above the burst rate.
-tenants:
-  - id: 01990000-0000-7000-8000-00000000000a
-    modules: [kura]
-    rate_limit: {plan: chaos, requests_per_second: 2000, burst: 4000}

@@ -12,3 +12,6 @@ coverage.html
 *.jks
 .DS_Store
 *.log
+
+/dev-issuer/dev-issuer
+/smoke/smoke

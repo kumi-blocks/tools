@@ -7,9 +7,7 @@ Ferramentas de desenvolvimento da Kumi num repositório só.
 | `kumi-apitools/` | regras e geradores de contrato e de catálogo de erros (ADR-0009), versionado pelas tags `kumi-apitools/vX.Y.Z` |
 | `dev-issuer/` | emissor de tokens só para desenvolvimento local |
 | `java-service-template/` | arquétipo Maven de serviço Java (ADR-0011) |
-| `smoke/` | teste de fumaça de Postgres, Redpanda e telemetria |
 | `e2e/` | teste ponta a ponta do ambiente de dev: cliente → Envoy/Torii → Kura, com tenants do Hashira (`make e2e`, ADR-0017) |
-| `chaos/outbox-crash/` | caos do outbox contra o compose local; precisa da raiz do workspace (`-root`), onde fica o `deploy/` |
 
 ## Build fora do workspace
 

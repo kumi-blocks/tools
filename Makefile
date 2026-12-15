@@ -1,6 +1,6 @@
 .PHONY: test lint e2e java-test java-format
 
-GO_TOOLS := dev-issuer smoke chaos/outbox-crash e2e
+GO_TOOLS := dev-issuer e2e
 
 test:
 	$(MAKE) -C kumi-apitools test
