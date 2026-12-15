@@ -84,7 +84,7 @@ jobs:
       - name: Coverage summary
         if: always()
         run: |
-          for f in $(find . -path '*/target/site/jacoco/jacoco.csv' -not -path './.git/*'); do
+          find . -path '*/target/site/jacoco/jacoco.csv' -not -path './.git/*' | while IFS= read -r f; do
             awk -F, -v m="$(dirname "$(dirname "$(dirname "$(dirname "$f")")")")" 'NR > 1 { miss += $8; cov += $9 } END { if (miss + cov) printf "JaCoCo line coverage %s: **%.1f%%**\n", m, 100 * cov / (miss + cov) }' "$f" >> "$GITHUB_STEP_SUMMARY"
           done
       - name: Upload coverage

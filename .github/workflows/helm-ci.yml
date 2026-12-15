@@ -69,5 +69,5 @@ jobs:
         run: ct lint --all --chart-dirs "${{ inputs.charts-dir }}" --target-branch "${{ inputs.target-branch }}" --validate-maintainers=false --check-version-increment=false
       - name: helm unittest
         run: |
-          set -- $(find "${{ inputs.charts-dir }}" -mindepth 2 -maxdepth 2 -type d -name tests -exec dirname {} \;)
-          if [ "$#" -gt 0 ]; then helm unittest --strict "$@"; else echo "no chart tests"; fi
+          mapfile -t tested < <(find "${{ inputs.charts-dir }}" -mindepth 2 -maxdepth 2 -type d -name tests -exec dirname {} \;)
+          if [ "${#tested[@]}" -gt 0 ]; then helm unittest --strict "${tested[@]}"; else echo "no chart tests"; fi
