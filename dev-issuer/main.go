@@ -46,8 +46,6 @@ type settings struct {
 	addr           string
 	platformTenant string
 	tenants        []string
-	hashiraURL     string
-	hashira        *hashiraTenants
 }
 
 func main() {
@@ -65,7 +63,6 @@ func run(args []string, out io.Writer) error {
 		addr:     readEnv("DEV_ISSUER_ADDR", defaultAddr),
 
 		platformTenant: readEnv("DEV_ISSUER_PLATFORM_TENANT", defaultPlatform),
-		hashiraURL:     os.Getenv("DEV_ISSUER_HASHIRA_URL"),
 	}
 	s.tenants = listTenants(readEnv("DEV_ISSUER_TENANTS", defaultTenants), s.platformTenant)
 	command := "serve"
@@ -186,7 +183,7 @@ func (l *scopeList) Set(v string) error {
 func newHandler(s settings, key signingKey) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+jwksPath, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, key.toJWKS(s.listKnownTenants()))
+		writeJSON(w, key.toJWKS(s.tenants))
 	})
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{
@@ -206,8 +203,8 @@ func newHandler(s settings, key signingKey) http.Handler {
 	return mux
 }
 
-// issueMachineToken is a client credentials grant. The tid is the platform tenant, or the form's tenant_id
-// when it is a tenant the JWKS publishes. Any client id and secret are accepted: dev only, like the rest of this issuer.
+// issueMachineToken is a client credentials grant for the platform tenant. Any client id and secret are accepted:
+// dev only, like the rest of this issuer.
 func issueMachineToken(w http.ResponseWriter, r *http.Request, s settings, key signingKey) {
 	w.Header().Set("Cache-Control", "no-store")
 	if err := r.ParseForm(); err != nil || r.PostForm.Get("grant_type") != "client_credentials" {
@@ -226,15 +223,7 @@ func issueMachineToken(w http.ResponseWriter, r *http.Request, s settings, key s
 	if audience := r.PostForm.Get("audience"); audience != "" {
 		audienceSettings.audience = audience
 	}
-	tenantID := s.platformTenant
-	if requested := r.PostForm.Get("tenant_id"); requested != "" {
-		if !s.isKnownTenant(r.Context(), requested) {
-			writeTokenError(w, "invalid_request")
-			return
-		}
-		tenantID = requested
-	}
-	req := mintRequest{tenantID: tenantID, scopes: strings.Fields(r.PostForm.Get("scope")), subject: clientID, clientID: clientID, ttl: machineTokenTTL}
+	req := mintRequest{tenantID: s.platformTenant, scopes: strings.Fields(r.PostForm.Get("scope")), subject: clientID, clientID: clientID, ttl: machineTokenTTL}
 	token, err := key.signToken(audienceSettings, req, time.Now())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -267,10 +256,6 @@ func serve(s settings) error {
 	key := deriveKey(s.seed)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if s.hashiraURL != "" {
-		s.hashira = newHashiraTenants(s.hashiraURL, s, key, logger)
-		go s.hashira.refreshLoop(ctx, hashiraRefreshEvery)
-	}
 	server := &http.Server{Addr: s.addr, Handler: newHandler(s, key), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -278,7 +263,7 @@ func serve(s settings) error {
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()
-	logger.Warn("dev issuer serving tokens signed with a public seed, never use outside local dev", "addr", s.addr, "issuer", s.issuer, "tenants", s.tenants, "hashira_url", s.hashiraURL)
+	logger.Warn("dev issuer serving tokens signed with a public seed, never use outside local dev", "addr", s.addr, "issuer", s.issuer, "tenants", s.tenants)
 	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

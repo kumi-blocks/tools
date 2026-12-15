@@ -5,7 +5,7 @@ Ferramentas de desenvolvimento da Kumi num repositório só.
 | Pasta | O que é |
 |---|---|
 | `kumi-apitools/` | regras e geradores de contrato e de catálogo de erros (ADR-0009), versionado pelas tags `kumi-apitools/vX.Y.Z` |
-| `dev-issuer/` | emissor de tokens só para desenvolvimento local |
+| `dev-issuer/` | emissor de tokens só para o compose local (`make token` na raiz do workspace); no cluster de dev, `make kagi-token` pede o token ao Kagi |
 | `java-service-template/` | arquétipo Maven de serviço Java (ADR-0011) |
 | `e2e/` | teste ponta a ponta do ambiente de dev: cliente → Envoy/Torii → Kura, com tenants do Hashira (`make e2e`, ADR-0017) |
 

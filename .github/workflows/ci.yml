@@ -45,10 +45,10 @@ jobs:
         run: test "$FAILED" = false
 
   changes:
-    if: ${{ !github.event.pull_request.draft && (github.base_ref == 'develop' || github.ref == 'refs/heads/develop') }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     outputs:
-      dev-issuer: ${{ steps.diff.outputs.dev-issuer }}
+      e2e: ${{ steps.diff.outputs.e2e }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,23 +56,17 @@ jobs:
           persist-credentials: false
       - id: diff
         env:
-          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+          BASE: ${{ github.event.before }}
         run: |
           if [ -z "${BASE//0/}" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then changed=true
-          elif git diff --quiet "$BASE" HEAD -- dev-issuer e2e .github/workflows/cd.yml; then changed=false
+          elif git diff --quiet "$BASE" HEAD -- e2e .github/workflows/cd.yml .github/workflows/e2e.yml; then changed=false
           else changed=true; fi
-          echo "dev-issuer=$changed" >> "$GITHUB_OUTPUT"
+          echo "e2e=$changed" >> "$GITHUB_OUTPUT"
 
-  cd-dev-issuer:
-    needs: [go, java, ci-ok, changes]
-    if: ${{ !failure() && !cancelled() && needs.changes.outputs.dev-issuer == 'true' }}
-    uses: ./.github/workflows/cd.yml
-    permissions:
-      contents: read
-      packages: write
+  e2e:
+    needs: [go, java, changes]
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.e2e == 'true' }}
+    uses: ./.github/workflows/e2e.yml
     with:
-      images: '[{"name": "dev-issuer", "context": "dev-issuer", "build-secret": false}]'
-      gitops-file: environments/dev/dev-issuer/image.yaml
-      argocd-app: dev-dev-issuer
-      e2e-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      ref: ${{ github.sha }}
     secrets: inherit

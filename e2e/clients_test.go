@@ -134,10 +134,12 @@ func newTrace() trace {
 	return trace{id: id, header: "00-" + id + "-" + newRandomHex(8) + "-01"}
 }
 
-// tokenSource issues access tokens for a tenant. dev-issuer today; Kagi apps once Kagi provisions Hashira tenants.
+// tokenSource issues access tokens: Kagi apps (kagi_test.go) or, during the switch to Kagi, the dev-issuer still
+// deployed in dev. release deletes what the source created for the run.
 type tokenSource interface {
 	issueTenantToken(ctx context.Context, tenantID string, scopes ...string) (string, error)
 	issuePlatformToken(ctx context.Context, audience string, scopes ...string) (string, error)
+	release(ctx context.Context) error
 }
 
 type devIssuer struct {
@@ -172,6 +174,8 @@ func readTenantClaim(token string) string {
 	_ = json.Unmarshal(payload, &claims)
 	return claims.TID
 }
+
+func (d devIssuer) release(context.Context) error { return nil }
 
 func (d devIssuer) issuePlatformToken(ctx context.Context, audience string, scopes ...string) (string, error) {
 	return d.requestToken(ctx, url.Values{"audience": {audience}}, scopes)

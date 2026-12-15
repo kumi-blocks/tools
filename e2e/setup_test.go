@@ -15,11 +15,16 @@ import (
 )
 
 const (
-	platformScopes    = "hashira:tenants:read hashira:tenants:write hashira:entitlements:read"
-	readyTimeout      = 3 * time.Minute
-	propagateTimeout  = 90 * time.Second
-	pollEvery         = time.Second
-	defaultUncontract = "01990000-0000-7000-8000-00000000000c"
+	platformScopes      = "hashira:tenants:read hashira:tenants:write"
+	readyTimeout        = 3 * time.Minute
+	propagateTimeout    = 90 * time.Second
+	pollEvery           = time.Second
+	releaseTimeout      = time.Minute
+	defaultUncontract   = "01990000-0000-7000-8000-00000000000c"
+	sourceKagi          = "kagi"
+	sourceDevIssuer     = "dev-issuer"
+	defaultKagiClientID = "01990000-0000-7000-8000-000000000001.e2e"
+	defaultKagiSecret   = "dev-platform-e2e"
 )
 
 type config struct {
@@ -29,6 +34,27 @@ type config struct {
 	grafanaURL         string
 	caFile             string
 	uncontractedTenant string
+	tokenSource        string
+	kagiPlatform       clientCredentials
+}
+
+func readEnv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// readIssuerPort is the default port of the token issuer on KUMI_DEV_HOST: Kagi's auth API or the dev-issuer.
+func readIssuerPort(source string) (string, error) {
+	switch source {
+	case sourceKagi:
+		return "8110", nil
+	case sourceDevIssuer:
+		return "8085", nil
+	default:
+		return "", fmt.Errorf("KUMI_E2E_TOKEN_SOURCE=%q: use %s or %s", source, sourceKagi, sourceDevIssuer)
+	}
 }
 
 func readConfig() (config, error) {
@@ -44,12 +70,18 @@ func readConfig() (config, error) {
 	}
 	var cfg config
 	var errs []error
-	var err error
+	cfg.tokenSource = readEnv("KUMI_E2E_TOKEN_SOURCE", sourceKagi)
+	cfg.kagiPlatform = clientCredentials{
+		id:     readEnv("KUMI_E2E_KAGI_CLIENT_ID", defaultKagiClientID),
+		secret: readEnv("KUMI_E2E_KAGI_CLIENT_SECRET", defaultKagiSecret),
+	}
+	issuerPort, err := readIssuerPort(cfg.tokenSource)
+	errs = append(errs, err)
 	cfg.edgeURL, err = readURL("KUMI_E2E_EDGE_URL", "https", "8443")
 	errs = append(errs, err)
 	cfg.hashiraURL, err = readURL("KUMI_E2E_HASHIRA_URL", "http", "8100")
 	errs = append(errs, err)
-	cfg.issuerURL, err = readURL("KUMI_E2E_ISSUER_URL", "http", "8085")
+	cfg.issuerURL, err = readURL("KUMI_E2E_ISSUER_URL", "http", issuerPort)
 	errs = append(errs, err)
 	cfg.grafanaURL, err = readURL("KUMI_E2E_GRAFANA_URL", "http", "3000")
 	errs = append(errs, err)
@@ -95,7 +127,22 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "e2e setup failed:", err)
 		os.Exit(1)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
+	err := env.tokens.release(ctx)
+	cancel()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "e2e cleanup failed:", err)
+		code = max(code, 1)
+	}
+	os.Exit(code)
+}
+
+func buildTokenSource(cfg config, client *http.Client) tokenSource {
+	if cfg.tokenSource == sourceDevIssuer {
+		return devIssuer{baseURL: cfg.issuerURL, client: client}
+	}
+	return newKagi(cfg.issuerURL, client, cfg.kagiPlatform)
 }
 
 func setUp() error {
@@ -108,9 +155,10 @@ func setUp() error {
 		return err
 	}
 	plain := &http.Client{Timeout: 15 * time.Second}
-	tokens := devIssuer{baseURL: cfg.issuerURL, client: plain}
+	tokens := buildTokenSource(cfg, plain)
 	ctx, cancel := context.WithTimeout(context.Background(), readyTimeout)
 	defer cancel()
+	fmt.Printf("token source %s\n", cfg.tokenSource)
 	platformToken, err := tokens.issuePlatformToken(ctx, "hashira", platformScopes)
 	if err != nil {
 		return err
