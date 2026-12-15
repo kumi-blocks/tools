@@ -3,8 +3,11 @@ name: ci
 on:
   pull_request:
     branches: [develop, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ['**.md', 'docs/**']
   push:
     branches: [develop, main]
+    paths-ignore: ['**.md', 'docs/**']
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,12 +18,14 @@ permissions:
 
 jobs:
   go:
+    if: ${{ !github.event.pull_request.draft }}
     uses: ./.github/workflows/go-ci.yml
     with:
       go-version-file: kumi-apitools/go.mod
     secrets: inherit
 
   java:
+    if: ${{ !github.event.pull_request.draft }}
     uses: ./.github/workflows/java-ci.yml
     permissions:
       contents: read
@@ -30,7 +35,7 @@ jobs:
     secrets: inherit
 
   ci-ok:
-    if: always()
+    if: ${{ always() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     needs: [go, java]
     runs-on: ubuntu-latest
     steps:
@@ -40,7 +45,7 @@ jobs:
         run: test "$FAILED" = false
 
   changes:
-    if: github.base_ref == 'develop' || github.ref == 'refs/heads/develop'
+    if: ${{ !github.event.pull_request.draft && (github.base_ref == 'develop' || github.ref == 'refs/heads/develop') }}
     runs-on: ubuntu-latest
     outputs:
       dev-issuer: ${{ steps.diff.outputs.dev-issuer }}
@@ -59,8 +64,8 @@ jobs:
           echo "dev-issuer=$changed" >> "$GITHUB_OUTPUT"
 
   cd-dev-issuer:
-    needs: [ci-ok, changes]
-    if: needs.changes.outputs.dev-issuer == 'true'
+    needs: [go, java, ci-ok, changes]
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.dev-issuer == 'true' }}
     uses: ./.github/workflows/cd.yml
     permissions:
       contents: read
