@@ -11,9 +11,13 @@ on:
         type: string
         default: dev
       gitops-file:
-        description: file in kumi-gitops that holds the image tag, e.g. environments/dev/core-kura/image.yaml
+        description: file in kumi-gitops that holds the image tag, e.g. environments/dev/core-kura/image.yaml; empty skips the promotion
         type: string
-        required: true
+        default: ""
+      publish:
+        description: push the images on any event, not only on push (the release builds a missing image from the merged pull request)
+        type: boolean
+        default: false
       tag-paths:
         description: space-separated yq paths in gitops-file set to the new tag
         type: string
@@ -132,13 +136,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Build ${{ matrix.image.name }}:${{ env.TAG }}${{ github.event_name == 'push' && ' and push' || '' }}
+      - name: Build ${{ matrix.image.name }}:${{ env.TAG }}${{ (github.event_name == 'push' || inputs.publish) && ' and push' || '' }}
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.image.context || '.' }}
           target: ${{ matrix.image.target || '' }}
           platforms: linux/amd64
-          push: ${{ github.event_name == 'push' }}
+          push: ${{ github.event_name == 'push' || inputs.publish }}
           provenance: false
           tags: ${{ env.REGISTRY }}/${{ matrix.image.name }}:${{ env.TAG }}
           labels: |
@@ -150,7 +154,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
 
   promote:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && inputs.gitops-file != ''
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

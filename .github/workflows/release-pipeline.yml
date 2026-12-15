@@ -1,0 +1,592 @@
+name: release-pipeline
+
+on:
+  workflow_call:
+    inputs:
+      images:
+        description: 'JSON list of images, as in cd.yml: [{"name":"core-kura","target":"service"}]. The develop image of the PR head is tagged X.Y.Z; a missing one is built'
+        type: string
+        default: "[]"
+      tag-prefixes:
+        description: space-separated prefixes that also get <prefix>/vX.Y.Z, e.g. "go java" in a lib or "api/gen/go" in a service
+        type: string
+        default: ""
+      component-tags:
+        description: space-separated prefix=file pairs; <prefix>/v<file content> is created when it does not exist yet, e.g. kumi-apitools=kumi-apitools/VERSION
+        type: string
+        default: ""
+      maven-dirs:
+        description: space-separated folders whose pom.xml (and its modules) get version X.Y.Z, without a commit, before maven-target deploys them to this repository's GitHub Packages
+        type: string
+        default: ""
+      maven-target:
+        description: make target that runs mvn deploy; the pipeline passes the settings, the deploy repository and -DskipTests in MAVEN_ARGS
+        type: string
+        default: java-deploy
+      charts-dir:
+        description: folder of Helm charts; the charts changed since the last release are published at X.Y.Z
+        type: string
+        default: ""
+      chart-registry:
+        type: string
+        default: oci://ghcr.io/kumi-labs/charts
+      api-breaking:
+        description: check the title against the contract change (make api-breaking and api/ diff since the last release)
+        type: boolean
+        default: false
+      setup-buf:
+        type: boolean
+        default: false
+      docs-block:
+        description: block in kumi-api-docs manifest.yaml; the release opens the contract PR there
+        type: string
+        default: ""
+      gitops-file:
+        description: file in kumi-gitops that records the released image, e.g. environments/release/core-kura/image.yaml
+        type: string
+        default: ""
+      tag-paths:
+        description: space-separated yq paths in gitops-file set to X.Y.Z
+        type: string
+        default: .image.tag
+      prebuild-target:
+        description: passed to cd.yml when an image has to be built
+        type: string
+        default: ""
+      java-version:
+        type: string
+        default: "25"
+      go-version-file:
+        description: go.mod that pins Go for api-breaking, the Maven build or the prebuild
+        type: string
+        default: ""
+      go-version:
+        type: string
+        default: ""
+      tools-ref:
+        description: kumi-tools ref the release scripts come from
+        type: string
+        default: main
+    secrets:
+      KUMI_CI_APP_ID:
+        required: false
+      KUMI_CI_APP_PRIVATE_KEY:
+        required: false
+      KUMI_RELEASE_APP_ID:
+        required: false
+      KUMI_RELEASE_APP_PRIVATE_KEY:
+        required: false
+      KUMI_GITOPS_APP_ID:
+        required: false
+      KUMI_GITOPS_APP_PRIVATE_KEY:
+        required: false
+      KUMI_PACKAGES_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io/kumi-labs
+  GOPRIVATE: github.com/kumi-labs/*
+  GOWORK: "off"
+  SCRIPTS: ${{ github.repository == 'kumi-labs/kumi-tools' && 'scripts/release' || '.kumi-release-tools/scripts/release' }}
+
+jobs:
+  version:
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+    steps:
+      - &app-token
+        id: app-token
+        if: env.KUMI_CI_APP_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.KUMI_CI_APP_ID }}
+          private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
+          owner: kumi-labs
+          permission-contents: read
+      - &git-auth
+        name: Git auth for kumi-labs
+        if: steps.app-token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+        run: git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-labs/".insteadOf "https://github.com/kumi-labs/"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - &tools
+        name: Release scripts from kumi-tools@${{ inputs.tools-ref }}
+        if: github.repository != 'kumi-labs/kumi-tools'
+        uses: actions/checkout@v7
+        with:
+          repository: kumi-labs/kumi-tools
+          ref: ${{ inputs.tools-ref }}
+          token: ${{ steps.app-token.outputs.token }}
+          path: .kumi-release-tools
+          sparse-checkout: scripts/release
+          persist-credentials: false
+      - name: Title, version and branch
+        id: version
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          HEAD_REF: ${{ github.head_ref }}
+          COMPONENT_PREFIXES: ${{ inputs.component-tags }}
+          CHARTS_DIR: ${{ inputs.charts-dir }}
+        run: |
+          COMPONENT_PREFIXES=$(for p in $COMPONENT_PREFIXES; do printf '%s ' "${p%%=*}"; done)
+          if [ -n "$CHARTS_DIR" ]; then
+            VERSION_FLOOR=$(for c in "$CHARTS_DIR"/*/Chart.yaml; do yq -r .version "$c"; done | tr '\n' ' ')
+          fi
+          COMPONENT_PREFIXES="$COMPONENT_PREFIXES" VERSION_FLOOR="${VERSION_FLOOR:-}" "$SCRIPTS/version.sh"
+      - name: Released kumi-labs dependencies
+        run: '"$SCRIPTS/gomod.sh"'
+      - if: inputs.api-breaking
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ inputs.go-version == '' && (inputs.go-version-file || 'go.mod') || '' }}
+          go-version: ${{ inputs.go-version }}
+          cache: false
+      - if: inputs.api-breaking
+        name: Restore kumi tools
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/kumi
+          key: kumi-cache-check-${{ runner.os }}-${{ hashFiles('**/Makefile') }}
+          restore-keys: kumi-cache-check-${{ runner.os }}-
+      - if: inputs.api-breaking && inputs.setup-buf
+        uses: bufbuild/buf-action@v1
+        with:
+          version: 1.75.0
+          setup_only: true
+      - name: Contract change
+        if: inputs.api-breaking
+        env:
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          LEVEL: ${{ steps.version.outputs.level }}
+        run: '"$SCRIPTS/contract.sh"'
+      - name: Summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          LEVEL: ${{ steps.version.outputs.level }}
+          PREFIXES: ${{ inputs.tag-prefixes }}
+          IMAGES: ${{ inputs.images }}
+          MAVEN: ${{ inputs.maven-dirs }}
+          CHARTS: ${{ inputs.charts-dir }}
+          BLOCK: ${{ inputs.docs-block }}
+          GITOPS: ${{ inputs.gitops-file }}
+        run: |
+          {
+            echo "### Release ${VERSION} (${LEVEL} after ${PREVIOUS})"
+            echo
+            echo "On merge:"
+            tags="\`v${VERSION}\`"
+            for p in $PREFIXES; do tags="${tags}, \`${p%/}/v${VERSION}\`"; done
+            echo "- tags: ${tags}"
+            echo "- GitHub release \`v${VERSION}\` with generated notes"
+            for name in $(jq -r '.[].name' <<<"$IMAGES"); do echo "- image \`${REGISTRY}/${name}:${VERSION}\`"; done
+            for d in $MAVEN; do echo "- Maven \`${d}\` at ${VERSION}"; done
+            [ -z "$CHARTS" ] || echo "- charts in \`${CHARTS}\` changed since \`v${PREVIOUS}\`, at ${VERSION}"
+            [ -z "$GITOPS" ] || echo "- kumi-gitops \`${GITOPS}\` = ${VERSION}"
+            [ -z "$BLOCK" ] || echo "- kumi-api-docs PR: block \`${BLOCK}\` ${VERSION}"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  release:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      missing: ${{ steps.images.outputs.missing }}
+    env:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+      KUMI_RELEASE_APP_ID: ${{ secrets.KUMI_RELEASE_APP_ID }}
+      MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - *app-token
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+      - *tools
+      - name: Version
+        id: version
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          HEAD_REF: ${{ github.head_ref }}
+          COMPONENT_PREFIXES: ${{ inputs.component-tags }}
+          CHARTS_DIR: ${{ inputs.charts-dir }}
+        run: |
+          COMPONENT_PREFIXES=$(for p in $COMPONENT_PREFIXES; do printf '%s ' "${p%%=*}"; done)
+          if [ -n "$CHARTS_DIR" ]; then
+            VERSION_FLOOR=$(for c in "$CHARTS_DIR"/*/Chart.yaml; do yq -r .version "$c"; done | tr '\n' ' ')
+          fi
+          COMPONENT_PREFIXES="$COMPONENT_PREFIXES" VERSION_FLOOR="${VERSION_FLOOR:-}" "$SCRIPTS/version.sh"
+          parents=$(git rev-list --parents -n1 HEAD | wc -w)
+          if [ "$parents" -ne 3 ]; then
+            echo "::warning::the release PR was not merged with a merge commit: main is no longer an ancestor of develop and the next release PR may conflict"
+          fi
+      - name: Tags
+        id: tags
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG_PREFIXES: ${{ inputs.tag-prefixes }}
+          COMPONENT_TAGS: ${{ inputs.component-tags }}
+          PUSH: "1"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          "$SCRIPTS/tags.sh"
+      - if: inputs.charts-dir != ''
+        uses: azure/setup-helm@v5
+        with:
+          version: v4.3.3
+      - name: Charts
+        id: charts
+        if: inputs.charts-dir != ''
+        env:
+          MODE: release
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          CHARTS_DIR: ${{ inputs.charts-dir }}
+          REGISTRY: ${{ inputs.chart-registry }}
+          TOKEN: ${{ github.token }}
+          PUSH: "1"
+        run: |
+          helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin <<<"$TOKEN"
+          "$SCRIPTS/charts.sh"
+          git checkout -q -- .
+      - name: Images of ${{ github.event.pull_request.head.sha }}
+        id: images
+        if: inputs.images != '[]'
+        env:
+          IMAGES: ${{ inputs.images }}
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "${{ github.actor }}" --password-stdin <<<"$TOKEN" >/dev/null
+          missing='[]'
+          for name in $(jq -r '.[].name' <<<"$IMAGES"); do
+            if docker buildx imagetools inspect "$REGISTRY/$name:$HEAD_SHA" >/dev/null 2>&1; then
+              echo "$name:$HEAD_SHA exists: tagging it, no rebuild"
+            else
+              echo "$name:$HEAD_SHA is missing: building it"
+              missing=$(jq -c --arg n "$name" --argjson all "$IMAGES" '. + [$all[] | select(.name == $n)]' <<<"$missing")
+            fi
+          done
+          echo "missing=$missing" >>"$GITHUB_OUTPUT"
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          TAGS: ${{ steps.tags.outputs.tags }}
+          CHARTS: ${{ steps.charts.outputs.charts }}
+          IMAGES: ${{ inputs.images }}
+          MAVEN: ${{ inputs.maven-dirs }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            echo "release v${VERSION} exists"
+            exit 0
+          fi
+          notes=$(
+            echo "Release PR #${PR}."
+            echo
+            echo "### Artifacts"
+            for t in $TAGS; do [ "$t" = "v${VERSION}" ] || echo "- tag \`$t\`"; done
+            for name in $(jq -r '.[].name' <<<"$IMAGES"); do echo "- image \`${REGISTRY}/${name}:${VERSION}\`"; done
+            for c in $CHARTS; do echo "- chart \`${c%%:*}\` ${c#*:}"; done
+            for d in $MAVEN; do echo "- Maven \`${d}\` ${VERSION}"; done
+          )
+          args=()
+          if git rev-parse --verify --quiet "refs/tags/v${PREVIOUS}" >/dev/null; then args+=(--notes-start-tag "v${PREVIOUS}"); fi
+          gh release create "v${VERSION}" --verify-tag --title "${VERSION}" --generate-notes --notes "$notes" "${args[@]}"
+      - id: release-token
+        if: startsWith(github.head_ref, 'hotfix/') && env.KUMI_RELEASE_APP_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.KUMI_RELEASE_APP_ID }}
+          private-key: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Back-merge the hotfix into develop
+        if: startsWith(github.head_ref, 'hotfix/')
+        env:
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::set KUMI_RELEASE_APP_ID and KUMI_RELEASE_APP_PRIVATE_KEY to open the back-merge PR main -> develop"
+            exit 1
+          fi
+          gh pr create --base develop --head main --title "Back-merge ${VERSION}" \
+            --body "Leva o hotfix ${VERSION} (\`${HEAD_REF}\`) da \`main\` de volta para a \`develop\`. Aberto pela esteira de release (ADR-0028)."
+
+  build:
+    needs: release
+    if: needs.release.outputs.missing != '' && needs.release.outputs.missing != '[]'
+    uses: kumi-labs/kumi-tools/.github/workflows/cd.yml@main
+    permissions:
+      contents: read
+      packages: write
+    with:
+      images: ${{ needs.release.outputs.missing }}
+      gitops-file: ""
+      publish: true
+      prebuild-target: ${{ inputs.prebuild-target }}
+      java-version: ${{ inputs.prebuild-target != '' && inputs.java-version || '' }}
+      go-version: ${{ inputs.go-version }}
+      e2e: false
+    secrets:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+      KUMI_CI_APP_PRIVATE_KEY: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
+      KUMI_PACKAGES_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN }}
+
+  promote:
+    needs: [release, build]
+    if: ${{ !failure() && !cancelled() && needs.release.result == 'success' && inputs.images != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: kumi-gitops-release-${{ github.repository }}
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+    steps:
+      - name: Tag the images ${{ needs.release.outputs.version }}
+        env:
+          IMAGES: ${{ inputs.images }}
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "${{ github.actor }}" --password-stdin <<<"$TOKEN" >/dev/null
+          for name in $(jq -r '.[].name' <<<"$IMAGES"); do
+            docker buildx imagetools create -t "$REGISTRY/$name:$VERSION" "$REGISTRY/$name:$HEAD_SHA"
+            echo "- \`$REGISTRY/$name:$VERSION\` = \`$HEAD_SHA\`" >>"$GITHUB_STEP_SUMMARY"
+          done
+      - name: Check the kumi-gitops App secrets
+        if: inputs.gitops-file != ''
+        env:
+          APP_ID: ${{ secrets.KUMI_GITOPS_APP_ID }}
+        run: test -n "$APP_ID" || { echo "::error::set KUMI_GITOPS_APP_ID and KUMI_GITOPS_APP_PRIVATE_KEY in this repository"; exit 1; }
+      - id: gitops-token
+        if: inputs.gitops-file != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.KUMI_GITOPS_APP_ID }}
+          private-key: ${{ secrets.KUMI_GITOPS_APP_PRIVATE_KEY }}
+          owner: kumi-labs
+          repositories: kumi-gitops
+          permission-contents: write
+      - if: inputs.gitops-file != ''
+        uses: actions/checkout@v7
+        with:
+          repository: kumi-labs/kumi-gitops
+          ref: develop
+          token: ${{ steps.gitops-token.outputs.token }}
+          path: kumi-gitops
+      - *app-token
+      - if: inputs.gitops-file != ''
+        name: Release scripts from kumi-tools@${{ inputs.tools-ref }}
+        uses: actions/checkout@v7
+        with:
+          repository: kumi-labs/kumi-tools
+          ref: ${{ github.repository == 'kumi-labs/kumi-tools' && github.event.pull_request.merge_commit_sha || inputs.tools-ref }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
+          path: .kumi-release-tools
+          sparse-checkout: scripts/release
+          persist-credentials: false
+      - name: Record ${{ needs.release.outputs.version }} in ${{ inputs.gitops-file }}
+        if: inputs.gitops-file != ''
+        working-directory: kumi-gitops
+        env:
+          GH_TOKEN: ${{ steps.gitops-token.outputs.token }}
+          APP_SLUG: ${{ steps.gitops-token.outputs.app-slug }}
+          FILE: ${{ inputs.gitops-file }}
+          PATHS: ${{ inputs.tag-paths }}
+          TAG: ${{ needs.release.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          user_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" -q .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          MESSAGE=$(printf 'release: %s %s\n\nFrom %s release v%s.\n\nRun: %s' "${GITHUB_REPOSITORY#*/}" "$TAG" "$GITHUB_REPOSITORY" "$TAG" "$RUN_URL") \
+            "$GITHUB_WORKSPACE/.kumi-release-tools/scripts/release/gitops.sh" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  maven:
+    needs: release
+    if: inputs.maven-dirs != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+      KUMI_MAVEN_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN || github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - *app-token
+      - *git-auth
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+      - *tools
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+          cache: maven
+          overwrite-settings: false
+      - if: inputs.go-version-file != '' || inputs.go-version != ''
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+          go-version: ${{ inputs.go-version }}
+          cache: false
+      - name: make ${{ inputs.maven-target }} at ${{ needs.release.outputs.version }}
+        env:
+          DIRS: ${{ inputs.maven-dirs }}
+          TARGET: ${{ inputs.maven-target }}
+        run: |
+          settings="$RUNNER_TEMP/settings.xml"
+          cat >"$settings" <<'XML'
+          <settings>
+            <servers>
+              <server>
+                <id>github-kumi</id>
+                <username>${env.GITHUB_ACTOR}</username>
+                <password>${env.KUMI_MAVEN_TOKEN}</password>
+              </server>
+              <server>
+                <id>github-kumi-deploy</id>
+                <username>${env.GITHUB_ACTOR}</username>
+                <password>${env.GITHUB_TOKEN}</password>
+              </server>
+            </servers>
+          </settings>
+          XML
+          # shellcheck disable=SC2086
+          python3 "$SCRIPTS/pom-version.py" "$VERSION" $DIRS
+          export MAVEN_ARGS="-ntp -s $settings -DskipTests -Djacoco.skip=true -DaltDeploymentRepository=github-kumi-deploy::https://maven.pkg.github.com/${GITHUB_REPOSITORY}"
+          make "$TARGET"
+          for dir in $DIRS; do echo "- Maven \`$dir\` $VERSION" >>"$GITHUB_STEP_SUMMARY"; done
+
+  docs:
+    needs: release
+    if: inputs.docs-block != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KUMI_RELEASE_APP_ID: ${{ secrets.KUMI_RELEASE_APP_ID }}
+      VERSION: ${{ needs.release.outputs.version }}
+      BLOCK: ${{ inputs.docs-block }}
+    steps:
+      - name: Check the release App secrets
+        run: test -n "$KUMI_RELEASE_APP_ID" || { echo "::error::set KUMI_RELEASE_APP_ID and KUMI_RELEASE_APP_PRIVATE_KEY in this repository"; exit 1; }
+      - id: release-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.KUMI_RELEASE_APP_ID }}
+          private-key: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}
+          owner: kumi-labs
+      - name: Git auth for kumi-labs
+        env:
+          TOKEN: ${{ steps.release-token.outputs.token }}
+        run: git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-labs/".insteadOf "https://github.com/kumi-labs/"
+      - uses: actions/checkout@v7
+        with:
+          repository: kumi-labs/kumi-api-docs
+          ref: develop
+          token: ${{ steps.release-token.outputs.token }}
+          path: kumi-api-docs
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: kumi-api-docs/go.mod
+          cache: false
+      - name: Restore kumi tools
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/kumi
+          key: kumi-cache-docs-${{ runner.os }}
+          restore-keys: kumi-cache-
+      - name: Bump ${{ inputs.docs-block }} to ${{ needs.release.outputs.version }} and open the PR
+        working-directory: kumi-api-docs
+        env:
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+          APP_SLUG: ${{ steps.release-token.outputs.app-slug }}
+          SOURCE: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch="release/${BLOCK}-${VERSION}"
+          make bump BLOCK="$BLOCK" VERSION="$VERSION"
+          make bundle STRICT=1
+          make docs-generate
+          if git diff --quiet && [ -z "$(git status --porcelain)" ]; then
+            echo "kumi-api-docs already at ${BLOCK} ${VERSION}" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          user_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" -q .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -A
+          git commit -qm "docs: ${BLOCK} ${VERSION}" -m "From ${SOURCE} release v${VERSION}." -m "Run: ${RUN_URL}"
+          git push -q --force origin "HEAD:refs/heads/${branch}"
+          if [ -n "$(gh pr list --head "$branch" --state open --json number -q '.[].number')" ]; then
+            echo "PR for ${branch} already open" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          body=$(printf '%s\n\n%s\n\n%s\n' \
+            "Contrato do bloco \`${BLOCK}\` na versão ${VERSION}, da release v${VERSION} do \`${SOURCE}\` (ADR-0028): \`make bump\`, \`make bundle STRICT=1\` e \`make docs-generate\`." \
+            "Com o CI verde, o merge é automático (label \`release-auto\`). Se o \`docs-check\` reprovar (operação nova sem página no \`docs.json\` ou sem guia, rota fora do \`edge-torii\`), complete neste branch: o merge segue quando ficar verde. Para segurar, tire o label." \
+            "Run: ${RUN_URL}")
+          url=$(gh pr create --base develop --head "$branch" --title "docs: ${BLOCK} ${VERSION}" --label release-auto --body "$body")
+          echo "kumi-api-docs: ${url}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  guard:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: main only moves by a merged release PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          for attempt in 1 2 3; do
+            pr=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/pulls" \
+              -q '[.[] | select(.merged_at != null and .base.ref == "main" and (.title | test("^Release (0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")) and .merge_commit_sha == env.SHA)][0].number // empty')
+            if [ -n "$pr" ]; then
+              echo "main at ${SHA:0:12} comes from release PR #${pr}"
+              exit 0
+            fi
+            sleep $((attempt * 10))
+          done
+          title="main sem release: ${SHA:0:12}"
+          if [ -z "$(gh issue list --state open --search "\"${title}\" in:title" --json number -q '.[].number')" ]; then
+            gh issue create --title "$title" --body "O push ${SHA} na \`main\` não veio do merge de um PR \`Release X.Y.Z\` (ADR-0028, seção 9). Confira o que entrou e, se foi engano, reverta por PR. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          fi
+          echo "::error::main moved without a merged release PR"
+          exit 1

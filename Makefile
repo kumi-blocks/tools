@@ -4,10 +4,12 @@ GO_TOOLS := dev-issuer e2e
 
 test:
 	$(MAKE) -C kumi-apitools test
+	scripts/release/test.sh
 	@set -e; for t in $(GO_TOOLS); do echo "== test $$t"; (cd $$t && GOWORK=off go test -race -count=1 -cover ./...); done
 
 lint:
 	$(MAKE) -C kumi-apitools lint
+	shellcheck scripts/*.sh scripts/release/*.sh
 	@set -e; for t in $(GO_TOOLS); do echo "== lint $$t"; (cd $$t && test -z "$$(gofmt -l .)" && GOWORK=off go vet ./...); done
 	cd e2e && GOWORK=off go vet -tags e2e ./...
 

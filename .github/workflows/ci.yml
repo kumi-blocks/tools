@@ -6,7 +6,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore: ['**.md', 'docs/**']
   push:
-    branches: [develop, main]
+    branches: [develop]
     paths-ignore: ['**.md', 'docs/**']
 
 concurrency:
@@ -18,14 +18,14 @@ permissions:
 
 jobs:
   go:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && (github.base_ref != 'main' || startsWith(github.head_ref, 'hotfix/')) }}
     uses: ./.github/workflows/go-ci.yml
     with:
       go-version-file: kumi-apitools/go.mod
     secrets: inherit
 
   java:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && (github.base_ref != 'main' || startsWith(github.head_ref, 'hotfix/')) }}
     uses: ./.github/workflows/java-ci.yml
     permissions:
       contents: read
@@ -35,7 +35,7 @@ jobs:
     secrets: inherit
 
   ci-ok:
-    if: ${{ always() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    if: ${{ always() && github.event_name == 'pull_request' && !github.event.pull_request.draft && (github.base_ref != 'main' || startsWith(github.head_ref, 'hotfix/')) }}
     needs: [go, java]
     runs-on: ubuntu-latest
     steps:
