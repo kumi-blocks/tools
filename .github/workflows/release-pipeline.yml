@@ -29,7 +29,7 @@ on:
         default: ""
       chart-registry:
         type: string
-        default: oci://ghcr.io/kumi-labs/charts
+        default: oci://ghcr.io/kumi-blocks/charts
       api-breaking:
         description: check the title against the contract change (make api-breaking and api/ diff since the last release)
         type: boolean
@@ -87,10 +87,10 @@ permissions:
   contents: read
 
 env:
-  REGISTRY: ghcr.io/kumi-labs
-  GOPRIVATE: github.com/kumi-labs/*
+  REGISTRY: ghcr.io/kumi-blocks
+  GOPRIVATE: github.com/kumi-blocks/*
   GOWORK: "off"
-  SCRIPTS: ${{ github.repository == 'kumi-labs/kumi-tools' && 'scripts/release' || '.kumi-release-tools/scripts/release' }}
+  SCRIPTS: ${{ github.repository == 'kumi-blocks/tools' && 'scripts/release' || '.kumi-release-tools/scripts/release' }}
 
 jobs:
   version:
@@ -107,15 +107,15 @@ jobs:
         with:
           app-id: ${{ secrets.KUMI_CI_APP_ID }}
           private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
-          owner: kumi-labs
+          owner: kumi-blocks
           permission-contents: read
       - &git-auth
-        name: Git auth for kumi-labs
+        name: Git auth for kumi-blocks
         if: steps.app-token.outputs.token != ''
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-labs/".insteadOf "https://github.com/kumi-labs/"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-labs/"
           git config --global maintenance.auto false
       - uses: actions/checkout@v7
         with:
@@ -124,10 +124,10 @@ jobs:
           persist-credentials: false
       - &tools
         name: Release scripts from kumi-tools@${{ inputs.tools-ref }}
-        if: github.repository != 'kumi-labs/kumi-tools'
+        if: github.repository != 'kumi-blocks/tools'
         uses: actions/checkout@v7
         with:
-          repository: kumi-labs/kumi-tools
+          repository: kumi-blocks/tools
           ref: ${{ inputs.tools-ref }}
           token: ${{ steps.app-token.outputs.token }}
           path: .kumi-release-tools
@@ -353,12 +353,12 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - *app-token
-      - name: Git auth for kumi-labs
+      - name: Git auth for kumi-blocks
         if: steps.app-token.outputs.token != '' && inputs.prebuild-target != ''
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-labs/".insteadOf "https://github.com/kumi-labs/"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-labs/"
           git config --global maintenance.auto false
       - uses: actions/checkout@v7
         with:
@@ -442,7 +442,7 @@ jobs:
         with:
           app-id: ${{ secrets.KUMI_GITOPS_APP_ID }}
           private-key: ${{ secrets.KUMI_GITOPS_APP_PRIVATE_KEY }}
-          owner: kumi-labs
+          owner: kumi-blocks
           repositories: kumi-gitops
           permission-contents: write
       - if: inputs.gitops-file != ''
@@ -457,8 +457,8 @@ jobs:
         name: Release scripts from kumi-tools@${{ inputs.tools-ref }}
         uses: actions/checkout@v7
         with:
-          repository: kumi-labs/kumi-tools
-          ref: ${{ github.repository == 'kumi-labs/kumi-tools' && github.event.pull_request.merge_commit_sha || inputs.tools-ref }}
+          repository: kumi-blocks/tools
+          ref: ${{ github.repository == 'kumi-blocks/tools' && github.event.pull_request.merge_commit_sha || inputs.tools-ref }}
           token: ${{ steps.app-token.outputs.token || github.token }}
           path: .kumi-release-tools
           sparse-checkout: scripts/release
@@ -558,12 +558,12 @@ jobs:
         with:
           app-id: ${{ secrets.KUMI_RELEASE_APP_ID }}
           private-key: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}
-          owner: kumi-labs
-      - name: Git auth for kumi-labs
+          owner: kumi-blocks
+      - name: Git auth for kumi-blocks
         env:
           TOKEN: ${{ steps.release-token.outputs.token }}
         run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-labs/".insteadOf "https://github.com/kumi-labs/"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-labs/"
           git config --global maintenance.auto false
       - uses: actions/checkout@v7
         with:

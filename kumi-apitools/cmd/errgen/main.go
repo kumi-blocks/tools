@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kumi-labs/kumi-tools/kumi-apitools/internal/errcatalog"
+	"github.com/kumi-blocks/tools/kumi-apitools/internal/errcatalog"
 )
 
 type options struct {

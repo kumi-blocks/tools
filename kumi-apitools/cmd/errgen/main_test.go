@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kumi-labs/kumi-tools/kumi-apitools/internal/errcatalog"
+	"github.com/kumi-blocks/tools/kumi-apitools/internal/errcatalog"
 )
 
 func writeTestFile(t *testing.T, path, content string) {

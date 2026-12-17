@@ -1,4 +1,4 @@
-module github.com/kumi-labs/kumi-tools/kumi-apitools
+module github.com/kumi-blocks/tools/kumi-apitools
 
 go 1.27.0
 

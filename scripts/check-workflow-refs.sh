@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_url="${KUMI_TOOLS_URL:-https://github.com/kumi-labs/kumi-tools.git}"
+repo_url="${KUMI_TOOLS_URL:-https://github.com/kumi-blocks/tools.git}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 git init -q "$work/refs"
@@ -11,7 +11,7 @@ for wf in .github/workflows/*.yml; do
   while IFS=$'\t' read -r job target; do
     [ -n "$target" ] || continue
     file="${target%@*}"
-    file="${file#kumi-labs/kumi-tools/}"
+    file="${file#kumi-blocks/tools/}"
     ref="${target##*@}"
     if ! git -C "$work/refs" fetch -q --depth 1 "$repo_url" "$ref" 2>/dev/null; then
       echo "::error file=${wf}::job ${job}: ref ${ref} of kumi-tools does not exist"
@@ -36,7 +36,7 @@ for wf in .github/workflows/*.yml; do
         status=1
       fi
     done
-  done < <(yq -r '.jobs // {} | to_entries | .[] | select(.value.uses // "" | test("^kumi-labs/kumi-tools/")) | [.key, .value.uses] | @tsv' "$wf")
+  done < <(yq -r '.jobs // {} | to_entries | .[] | select(.value.uses // "" | test("^kumi-blocks/tools/")) | [.key, .value.uses] | @tsv' "$wf")
 done
 
 [ "$status" -ne 0 ] || echo "every kumi-tools reusable workflow reference resolves"

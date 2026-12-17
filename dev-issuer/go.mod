@@ -1,4 +1,4 @@
-module github.com/kumi-labs/kumi-tools/dev-issuer
+module github.com/kumi-blocks/tools/dev-issuer
 
 go 1.27.0
 

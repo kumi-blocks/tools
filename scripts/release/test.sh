@@ -87,13 +87,13 @@ expect_output "component tag from a VERSION file" "created tool/v1.4.0" env VERS
 
 repo
 mkdir -p a
-printf 'module github.com/kumi-labs/x\n\nrequire (\n\tgithub.com/kumi-labs/kumi-core/go v0.2.0\n\tgithub.com/other/y v0.0.0-20261215120000-abcdef123456\n)\n\nreplace github.com/kumi-labs/x/api => ./api\n' >go.mod
+printf 'module github.com/kumi-blocks/x\n\nrequire (\n\tgithub.com/kumi-blocks/libs/kumi-core/go v0.2.0\n\tgithub.com/other/y v0.0.0-20261215120000-abcdef123456\n)\n\nreplace github.com/kumi-labs/x/api => ./api\n' >go.mod
 git add go.mod && git commit -q -m mod
 check "released requirements pass" ok "$here/gomod.sh"
-printf 'module github.com/kumi-labs/x/a\n\nrequire github.com/kumi-labs/kumi-core/go v0.2.1-0.20261215120000-abcdef123456\n' >a/go.mod
+printf 'module github.com/kumi-blocks/x/a\n\nrequire github.com/kumi-blocks/libs/kumi-core/go v0.2.1-0.20261215120000-abcdef123456\n' >a/go.mod
 git add a && git commit -q -m pseudo
-check "pseudo-version of a kumi-labs module fails" "is a pseudo-version\|release that module first" "$here/gomod.sh"
-printf 'module github.com/kumi-labs/x/a\n\nreplace github.com/kumi-labs/kumi-core/go => ../kumi-core/go\n' >a/go.mod
+check "pseudo-version of a kumi-blocks module fails" "is a pseudo-version\|release that module first" "$here/gomod.sh"
+printf 'module github.com/kumi-blocks/x/a\n\nreplace github.com/kumi-blocks/libs/kumi-core/go => ../kumi-core/go\n' >a/go.mod
 git add a && git commit -q -m replace
 check "replace outside the repository fails" "points outside the repository" "$here/gomod.sh"
 

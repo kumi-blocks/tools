@@ -19,7 +19,7 @@
   <repositories>
     <repository>
       <id>github-kumi</id>
-      <url>https://maven.pkg.github.com/kumi-labs/*</url>
+      <url>https://maven.pkg.github.com/kumi-blocks/*</url>
     </repository>
   </repositories>
 

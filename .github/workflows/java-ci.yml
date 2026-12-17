@@ -31,7 +31,7 @@ permissions:
   packages: read
 
 env:
-  GOPRIVATE: github.com/kumi-labs/*
+  GOPRIVATE: github.com/kumi-blocks/*
   GOWORK: "off"
 
 jobs:
@@ -49,14 +49,14 @@ jobs:
         with:
           app-id: ${{ secrets.KUMI_CI_APP_ID }}
           private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
-          owner: kumi-labs
+          owner: kumi-blocks
           permission-contents: read
-      - name: Git auth for kumi-labs
+      - name: Git auth for kumi-blocks
         if: steps.app-token.outputs.token != ''
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-labs/".insteadOf "https://github.com/kumi-labs/"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-labs/"
           git config --global maintenance.auto false
       - uses: actions/checkout@v7
         with:
