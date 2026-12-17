@@ -20,11 +20,9 @@ scripts/check.sh          vacuum, páginas geradas, arquivos, servers, operation
 ## Como um serviço entra
 
 1. O serviço chama `kumi-blocks/tools/.github/workflows/openapi-publish.yml` (exemplos em `../service-go` e `../service-java`).
-2. Na tag de release, o workflow:
-   - exporta o contrato do binário;
-   - confere drift, lint e quebra contra `services/<serviço>/openapi.yaml` daqui;
-   - abre o PR `docs: <serviço> <versão>` com o contrato, o `service.yaml`, a entrada no changelog e o `docs.json` regenerado.
-3. O CI daqui (`make check` e `mint validate`) roda no PR. Com `auto-merge`, o merge sai quando o CI fica verde, e o Mintlify publica.
+2. Em todo PR para a `develop` e a `main`, o workflow exporta o contrato do binário e confere drift, lint e quebra contra `services/<serviço>/openapi.yaml` daqui. Não publica nada.
+3. Só no merge do PR de release (`develop` → `main`, título `Release X.Y.Z`; a `main` é a branch de release da `release-pipeline.yml`), o workflow repete as conferências e abre o PR `docs: <serviço> <versão>` com o contrato, o `service.yaml`, a entrada no changelog e o `docs.json` regenerado.
+4. O PR é aberto pelo GitHub App de release, instalado neste repositório. O CI daqui (`make check` e `mint validate`) roda nele. Com `auto-merge` (padrão), o merge sai quando o CI fica verde, e o Mintlify publica.
 
 Cada aba de serviço tem três grupos:
 
@@ -48,7 +46,7 @@ A aba "Guias" leva também o `erros.mdx`, o catálogo de todos os códigos com o
 
 - O contrato publicado é sempre o da última release do serviço. O `service.yaml` registra a versão e o commit.
 - O histórico fica no `changelog.mdx` e no git deste repositório.
-- Uma versão maior da API (`/v2`) é outro arquivo de contrato no serviço e outro serviço aqui (`ledger-v2`), com a sua aba. A `v1` continua publicada até ser removida.
+- Uma versão maior da API (`/v2`) é outro arquivo de contrato no serviço e outro serviço aqui (`kura-v2`), com a sua aba. A `v1` continua publicada até ser removida.
 
 ## Uso local
 
@@ -57,4 +55,4 @@ A aba "Guias" leva também o `erros.mdx`, o catálogo de todos os códigos com o
 ## Rodado em 2026-12-17
 
 - **`services/exemplo`:** gerado pelo `publish.sh` a partir do spec que o exemplo huma (`../service-go`) serve. Passa no `make check` (vacuum 100/100), no `mint validate` e no `mint broken-links`.
-- **Kura:** o contrato atual, escrito à mão, passa no vacuum e no oasdiff contra a `v0.2.0`. O `check.sh` daqui o reprova até o `servers` terminar em `/ledger`. Na migração para o huma, o `servers` já nasce certo (ADR `10`).
+- **Kura:** o contrato atual, escrito à mão, passa no vacuum e no oasdiff contra a `v0.2.0`. O `check.sh` daqui o reprova até o `servers` terminar em `/kura`. Na migração para o huma, o `servers` já nasce certo (ADR `10`).

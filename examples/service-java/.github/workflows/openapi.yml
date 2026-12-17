@@ -2,17 +2,18 @@ name: openapi
 
 # Example for a Java (Spring Boot) service written code-first with springdoc. The export runs the contract test, which
 # writes what the application serves; api/openapi/exemplo.v1.yaml is the committed snapshot the drift gate compares.
+# PRs only check; the merge of the release PR into main opens the docs pull request.
 on:
   pull_request:
-    branches: [develop]
-  push:
-    tags: ["v*"]
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: read
 
 jobs:
   openapi:
+    if: github.event.action != 'closed' || (github.event.pull_request.merged && github.base_ref == 'main')
     uses: kumi-blocks/tools/.github/workflows/openapi-publish.yml@main
     with:
       service: exemplo
@@ -24,9 +25,8 @@ jobs:
         mvn -B -q test -Dtest=ContractTest -Dopenapi.export=target/openapi.yaml >&2 &&
         cat target/openapi.yaml
       contract: api/openapi/exemplo.v1.yaml
-      publish: ${{ github.ref_type == 'tag' }}
     secrets:
       KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
       KUMI_CI_APP_PRIVATE_KEY: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
-      KUMI_DOCS_APP_ID: ${{ secrets.KUMI_DOCS_APP_ID }}
-      KUMI_DOCS_APP_PRIVATE_KEY: ${{ secrets.KUMI_DOCS_APP_PRIVATE_KEY }}
+      KUMI_RELEASE_APP_ID: ${{ secrets.KUMI_RELEASE_APP_ID }}
+      KUMI_RELEASE_APP_PRIVATE_KEY: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}

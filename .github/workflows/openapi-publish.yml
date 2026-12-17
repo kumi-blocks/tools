@@ -1,8 +1,10 @@
 name: openapi-publish
 
-# Exports the OpenAPI document a service serves, checks it (drift against the committed contract, lint, breaking
-# changes against the last published version) and, with publish, opens a pull request in the docs repository with
-# services/<service>/openapi.yaml, service.yaml and the changelog entry (ADR 10-documentacao-de-api).
+# Exports the OpenAPI document a service serves and checks it (drift against the committed contract, lint, breaking
+# changes against the last published version). Only when the release pull request is merged into release-branch does it
+# also open a pull request in the docs repository with services/<service>/openapi.yaml, service.yaml and the changelog
+# entry; pull requests and develop only check (ADR 10-documentacao-de-api).
+# The caller listens to pull_request with the closed type on release-branch (see examples/service-go).
 # Scripts: scripts/openapi/check.sh and publish.sh, from kumi-blocks/tools at tools-ref.
 
 on:
@@ -17,7 +19,7 @@ on:
         type: string
         required: true
       route-prefix:
-        description: path the edge serves the service under, e.g. /ledger
+        description: path the edge serves the service under, e.g. /kura
         type: string
         required: true
       export-command:
@@ -39,13 +41,13 @@ on:
         type: string
         default: "21"
       release-version:
-        description: release of the service this document belongs to; default the tag without v, else the short sha
+        description: release of the service this document belongs to; default X.Y.Z from the "Release X.Y.Z" title of the release pull request, else the tag without v, else the short sha
         type: string
         default: ""
-      publish:
-        description: open the pull request in the docs repository; false only checks
-        type: boolean
-        default: false
+      release-branch:
+        description: branch the release pull request merges into (release-pipeline.yml); only its merge publishes
+        type: string
+        default: main
       allow-breaking:
         description: let a breaking change through (major release, or minor while 0.x)
         type: boolean
@@ -60,7 +62,7 @@ on:
       auto-merge:
         description: enable auto-merge on the docs pull request, so it merges when the docs CI is green
         type: boolean
-        default: false
+        default: true
       tools-ref:
         description: ref of kumi-blocks/tools for the scripts and the pinned vacuum and oasdiff
         type: string
@@ -70,9 +72,9 @@ on:
         required: false
       KUMI_CI_APP_PRIVATE_KEY:
         required: false
-      KUMI_DOCS_APP_ID:
+      KUMI_RELEASE_APP_ID:
         required: false
-      KUMI_DOCS_APP_PRIVATE_KEY:
+      KUMI_RELEASE_APP_PRIVATE_KEY:
         required: false
       KUMI_PACKAGES_TOKEN:
         required: false
@@ -95,7 +97,7 @@ jobs:
     timeout-minutes: 30
     env:
       KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
-      KUMI_DOCS_APP_ID: ${{ secrets.KUMI_DOCS_APP_ID }}
+      KUMI_RELEASE_APP_ID: ${{ secrets.KUMI_RELEASE_APP_ID }}
       KUMI_MAVEN_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN || github.token }}
     outputs:
       release-version: ${{ steps.meta.outputs.release-version }}
@@ -136,11 +138,11 @@ jobs:
             kumi-apitools
             scripts/openapi
       - id: docs-read-token
-        if: env.KUMI_DOCS_APP_ID != ''
+        if: env.KUMI_RELEASE_APP_ID != ''
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.KUMI_DOCS_APP_ID }}
-          private-key: ${{ secrets.KUMI_DOCS_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.KUMI_RELEASE_APP_ID }}
+          private-key: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ steps.inputs.outputs.docs-owner }}
           repositories: ${{ steps.inputs.outputs.docs-name }}
           permission-contents: read
@@ -153,7 +155,7 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::KUMI_DOCS_APP_ID is not set: no breaking-change check against the published version"
+            echo "::warning::KUMI_RELEASE_APP_ID is not set: no breaking-change check against the published version"
             exit 0
           fi
           if gh api -H "Accept: application/vnd.github.raw" \
@@ -198,11 +200,13 @@ jobs:
         name: Release version
         env:
           INPUT_VERSION: ${{ inputs.release-version }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
         run: |
           version="$INPUT_VERSION"
+          if [ -z "$version" ] && [[ "$PR_TITLE" =~ ^Release\ ((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]; then version="${BASH_REMATCH[1]}"; fi
           if [ -z "$version" ] && [ "$REF_TYPE" = tag ]; then version="${REF_NAME#v}"; fi
           [ -n "$version" ] || version="${SHA:0:12}"
           echo "release-version=${version}" >>"$GITHUB_OUTPUT"
@@ -240,7 +244,9 @@ jobs:
 
   publish:
     needs: check
-    if: inputs.publish
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged &&
+      github.event.pull_request.base.ref == inputs.release-branch
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -248,20 +254,20 @@ jobs:
       cancel-in-progress: false
     env:
       KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
-      KUMI_DOCS_APP_ID: ${{ secrets.KUMI_DOCS_APP_ID }}
+      KUMI_RELEASE_APP_ID: ${{ secrets.KUMI_RELEASE_APP_ID }}
     outputs:
       pull-request: ${{ steps.pr.outputs.url }}
     steps:
-      - name: Require the docs App
-        if: env.KUMI_DOCS_APP_ID == ''
+      - name: Require the release App
+        if: env.KUMI_RELEASE_APP_ID == ''
         run: |
-          echo "::error::set KUMI_DOCS_APP_ID and KUMI_DOCS_APP_PRIVATE_KEY: the App that writes to the docs repository"
+          echo "::error::set KUMI_RELEASE_APP_ID and KUMI_RELEASE_APP_PRIVATE_KEY: the release App, installed on the docs repository with contents and pull requests write"
           exit 1
       - id: docs-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.KUMI_DOCS_APP_ID }}
-          private-key: ${{ secrets.KUMI_DOCS_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.KUMI_RELEASE_APP_ID }}
+          private-key: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ needs.check.outputs.docs-owner }}
           repositories: ${{ needs.check.outputs.docs-name }}
           permission-contents: write

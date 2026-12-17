@@ -33,7 +33,7 @@ Os workflows de `.github/workflows` são chamados pelo `ci.yml` de cada reposit�
 | `java-ci.yml` | build e testes Maven |
 | `helm-ci.yml` | lint e testes dos charts |
 | `cd.yml` | constrói a imagem; no push na `develop` também publica, grava a tag no `kumi-gitops` e espera o Argo CD |
-| `openapi-publish.yml` | exporta o OpenAPI que o binário serve; confere drift contra o contrato, vacuum e oasdiff contra a versão publicada; com `publish`, abre o PR no repositório unificado de docs (ADR `10-documentacao-de-api`; exemplos em `examples/`) |
+| `openapi-publish.yml` | exporta o OpenAPI que o binário serve; confere drift contra o contrato, vacuum e oasdiff contra a versão publicada; só no merge do PR de release na `main`, abre o PR no repositório unificado de docs com o App de release (ADR `10-documentacao-de-api`; exemplos em `examples/`) |
 | `release-pipeline.yml` | release por PR `develop` → `main` com `Release X.Y.Z` no título: valida, cria tags e a release do GitHub, publica os artefatos (seção [Release](#release)) |
 
 ### Regra de merge

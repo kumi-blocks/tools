@@ -1,19 +1,20 @@
 name: openapi
 
-# Example for a Go service written code-first with huma. On the PR it only checks; on a release tag it opens the
-# docs pull request. api/openapi/exemplo.v1.yaml is the committed snapshot of the generated document (reviewed in the
-# PR diff); the drift gate fails when the code serves something else.
+# Example for a Go service written code-first with huma. On the PRs to develop and main it only checks (lint, oasdiff,
+# drift); when the release PR (develop -> main, "Release X.Y.Z") is merged it opens the docs pull request.
+# api/openapi/exemplo.v1.yaml is the committed snapshot of the generated document (reviewed in the PR diff); the drift
+# gate fails when the code serves something else.
 on:
   pull_request:
-    branches: [develop]
-  push:
-    tags: ["v*"]
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: read
 
 jobs:
   openapi:
+    if: github.event.action != 'closed' || (github.event.pull_request.merged && github.base_ref == 'main')
     uses: kumi-blocks/tools/.github/workflows/openapi-publish.yml@main
     with:
       service: exemplo
@@ -22,11 +23,9 @@ jobs:
       language: go
       export-command: go run ./cmd/exemplo openapi
       contract: api/openapi/exemplo.v1.yaml
-      publish: ${{ github.ref_type == 'tag' }}
       allow-breaking: false
-      auto-merge: true
     secrets:
       KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
       KUMI_CI_APP_PRIVATE_KEY: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
-      KUMI_DOCS_APP_ID: ${{ secrets.KUMI_DOCS_APP_ID }}
-      KUMI_DOCS_APP_PRIVATE_KEY: ${{ secrets.KUMI_DOCS_APP_PRIVATE_KEY }}
+      KUMI_RELEASE_APP_ID: ${{ secrets.KUMI_RELEASE_APP_ID }}
+      KUMI_RELEASE_APP_PRIVATE_KEY: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}
