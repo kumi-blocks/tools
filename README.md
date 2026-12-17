@@ -33,6 +33,7 @@ Os workflows de `.github/workflows` são chamados pelo `ci.yml` de cada reposit�
 | `java-ci.yml` | build e testes Maven |
 | `helm-ci.yml` | lint e testes dos charts |
 | `cd.yml` | constrói a imagem; no push na `develop` também publica, grava a tag no `kumi-gitops` e espera o Argo CD |
+| `openapi-publish.yml` | exporta o OpenAPI que o binário serve; confere drift contra o contrato, vacuum e oasdiff contra a versão publicada; com `publish`, abre o PR no repositório unificado de docs (ADR `10-documentacao-de-api`; exemplos em `examples/`) |
 | `release-pipeline.yml` | release por PR `develop` → `main` com `Release X.Y.Z` no título: valida, cria tags e a release do GitHub, publica os artefatos (seção [Release](#release)) |
 
 ### Regra de merge
@@ -99,6 +100,7 @@ No plano Free, secret da org não chega a repositório privado, então cada repo
 | `KUMI_CI_APP_ID`, `KUMI_CI_APP_KEY_FILE` | `KUMI_CI_APP_ID`, `KUMI_CI_APP_PRIVATE_KEY` | todos menos o `kumi-gitops` |
 | `KUMI_RELEASE_APP_ID`, `KUMI_RELEASE_APP_KEY_FILE` | `KUMI_RELEASE_APP_ID`, `KUMI_RELEASE_APP_PRIVATE_KEY` | todos menos o `kumi-gitops` |
 | `KUMI_GITOPS_APP_ID`, `KUMI_GITOPS_APP_KEY_FILE` | `KUMI_GITOPS_APP_ID`, `KUMI_GITOPS_APP_PRIVATE_KEY` | serviços e `kumi-tools` |
+| `KUMI_DOCS_APP_ID`, `KUMI_DOCS_APP_KEY_FILE` (ainda não no script) | `KUMI_DOCS_APP_ID`, `KUMI_DOCS_APP_PRIVATE_KEY`: App instalado só no `api-docs`, com `contents` e `pull-requests` de escrita | serviços com API |
 | `KUMI_PACKAGES_TOKEN` | `KUMI_PACKAGES_TOKEN` | repos Java que leem pacotes de outros repos |
 
 ```bash
