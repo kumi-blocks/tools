@@ -4,7 +4,7 @@
 # own navigation build. Git and the pull request are the workflow's job. Inputs, from the environment:
 #   DOCS_DIR         checkout of the docs repository
 #   SERVICE, TITLE   name (folder) and title of the service in the docs
-#   ROUTE_PREFIX     path the edge serves the service under, e.g. /ledger
+#   ROUTE_PREFIX     path the edge serves the service under, e.g. /kura
 #   RELEASE_VERSION  release of the service that serves this document, e.g. 0.3.0
 #   SOURCE           <owner/repo>@<sha> of the service
 #   OUT_DIR          results of check.sh (default .openapi-out)

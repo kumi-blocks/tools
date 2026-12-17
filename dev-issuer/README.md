@@ -21,13 +21,13 @@ O JWKS publica uma chave só, com `kid` opaco (`dev-issuer-<hash da chave>`), qu
 O `mint` roda fora do container com a mesma semente, por isso `make token` na raiz emite tokens que o compose aceita sem chamar o serviço:
 
 ```sh
-make token TID=01990000-0000-7000-8000-00000000000a SCOPE="ledger:transactions:write"
+make token TID=01990000-0000-7000-8000-00000000000a SCOPE="kura:transactions:write"
 ```
 
 `make token` é para o compose. No cluster de dev os blocos só aceitam tokens do Kagi: `make kagi-token` (neste repositório) faz `client_credentials` no Kagi e imprime só o access token. `KAGI_URL` tem como padrão `http://localhost:8110` (o `platform-kagi-auth-api` do compose); para o dev, aponte para a porta 8110 do nó. Os clientes de fixture do bootstrap (`…a.ledger-app`, `…b.ledger-app`) servem para isso.
 
 ```sh
-make kagi-token KAGI_URL=http://<host do dev>:8110 CLIENT_ID=01990000-0000-7000-8000-00000000000a.ledger-app CLIENT_SECRET=<segredo> SCOPE="ledger:ledgers:read"
+make kagi-token KAGI_URL=http://<host do dev>:8110 CLIENT_ID=01990000-0000-7000-8000-00000000000a.ledger-app CLIENT_SECRET=<segredo> SCOPE="kura:ledgers:read"
 ```
 
 ## Token de máquina da plataforma
