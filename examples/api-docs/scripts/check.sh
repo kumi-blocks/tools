@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the docs repository as a whole: docs.json matches services/, every service has its files, each document
 # passes the same lint the services run, no operationId repeats across services (Mintlify pages would collide) and
-# every server URL ends with the route prefix the edge serves the service under, every code a route declares is in
+# every server path joined with every operation path starts with the route prefix the edge serves the service under
+# exactly once (the prefix may sit in the server URL or in the paths), every code a route declares is in
 # the service catalog (x-kumi-errors) and a code means the same status and title in every service.
 # VACUUM and VACUUM_RULESET come from the environment (see Makefile).
 set -euo pipefail
@@ -29,10 +30,14 @@ for dir in services/*/; do
   "$VACUUM" lint -r "$VACUUM_RULESET" -b -d --fail-severity warn "${dir}/openapi.yaml" || status=1
   prefix="$(yq -r '.route_prefix' "${dir}/service.yaml")"
   while IFS= read -r url; do
-    if [[ "$url" != *"$prefix" ]]; then
-      echo "check: ${dir}/openapi.yaml server ${url} does not end with the route prefix ${prefix}" >&2
-      status=1
-    fi
+    base="$(sed -E 's|^[a-zA-Z][a-zA-Z0-9+.-]*://[^/]*||; s|/$||' <<<"$url")"
+    while IFS= read -r path; do
+      full="${base}${path}"
+      if [[ "$full" != "$prefix" && "$full" != "$prefix/"* ]] || [[ "${full#"$prefix"}" == "$prefix" || "${full#"$prefix"}" == "$prefix/"* ]]; then
+        echo "check: ${dir}/openapi.yaml route ${full} (server ${url}) does not start with the route prefix ${prefix} exactly once" >&2
+        status=1
+      fi
+    done < <(yq -r '.paths | keys | .[]' "${dir}/openapi.yaml")
   done < <(yq -r '.servers[].url' "${dir}/openapi.yaml")
   yq -r '.paths[][] | select(has("operationId")) | .operationId' "${dir}/openapi.yaml" | sed "s|$| ${dir}|" >>"$ids"
   if [ "$(yq -r 'has("x-kumi-errors")' "${dir}/openapi.yaml")" = true ]; then
