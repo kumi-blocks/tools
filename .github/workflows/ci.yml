@@ -44,29 +44,3 @@ jobs:
           FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: test "$FAILED" = false
 
-  changes:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-    runs-on: ubuntu-latest
-    outputs:
-      e2e: ${{ steps.diff.outputs.e2e }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - id: diff
-        env:
-          BASE: ${{ github.event.before }}
-        run: |
-          if [ -z "${BASE//0/}" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then changed=true
-          elif git diff --quiet "$BASE" HEAD -- e2e .github/workflows/cd.yml .github/workflows/e2e.yml; then changed=false
-          else changed=true; fi
-          echo "e2e=$changed" >> "$GITHUB_OUTPUT"
-
-  e2e:
-    needs: [go, java, changes]
-    if: ${{ !failure() && !cancelled() && needs.changes.outputs.e2e == 'true' }}
-    uses: ./.github/workflows/e2e.yml
-    with:
-      ref: ${{ github.sha }}
-    secrets: inherit

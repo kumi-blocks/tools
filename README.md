@@ -5,9 +5,8 @@ Ferramentas de desenvolvimento da Kumi num repositório só.
 | Pasta | O que é |
 |---|---|
 | `kumi-apitools/` | regras e geradores de contrato e de catálogo de erros (ADR-0009), versionado pelas tags `kumi-apitools/vX.Y.Z` |
-| `dev-issuer/` | emissor de tokens só para o compose local (`make token` na raiz do workspace); no cluster de dev, `make kagi-token` pede o token ao Kagi |
+| `dev-issuer/` | emissor de tokens só para o compose local (`make token` na raiz do workspace) |
 | `java-service-template/` | arquétipo Maven de serviço Java (ADR-0011) |
-| `e2e/` | teste ponta a ponta do ambiente de dev: cliente → Envoy/Torii → Kura, com tenants do Hashira (`make e2e`, ADR-0017) |
 
 ## Build fora do workspace
 
@@ -52,7 +51,7 @@ Os workflows de `.github/workflows` são chamados pelo `ci.yml` de cada reposit�
 | `go-ci.yml` | job `check` (lint e testes de unidade no mesmo runner, com cache de módulos, build e golangci-lint) e `integration` (alvos com Docker, em matriz) |
 | `java-ci.yml` | build e testes Maven |
 | `helm-ci.yml` | lint e testes dos charts |
-| `cd.yml` | constrói a imagem; no push na `develop` também publica, grava a tag no `kumi-gitops`, espera o Argo CD e roda o e2e |
+| `cd.yml` | constrói a imagem; no push na `develop` também publica, grava a tag no `kumi-gitops` e espera o Argo CD |
 | `release-pipeline.yml` | release por PR `develop` → `main` com `Release X.Y.Z` no título: valida, cria tags e a release do GitHub, publica os artefatos (seção [Release](#release)) |
 
 ### Regra de merge

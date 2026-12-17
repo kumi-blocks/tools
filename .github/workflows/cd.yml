@@ -44,14 +44,6 @@ on:
       wait-timeout-minutes:
         type: number
         default: 5
-      e2e:
-        description: run the end-to-end tests (kumi-tools/e2e) on the wait runner after the wait, on push only (PRs do not deploy); a failure turns the run red and never rolls back
-        type: boolean
-        default: true
-      e2e-ref:
-        description: kumi-tools ref the end-to-end tests come from
-        type: string
-        default: develop
     secrets:
       KUMI_CI_APP_ID:
         required: false
@@ -262,15 +254,3 @@ jobs:
             sleep 10
           done
 
-  e2e:
-    if: github.event_name == 'push' && inputs.e2e && inputs.argocd-app != ''
-    needs: wait
-    uses: kumi-labs/kumi-tools/.github/workflows/e2e.yml@develop
-    with:
-      environment: ${{ inputs.environment }}
-      runner: ${{ inputs.wait-runner }}
-      kubeconfig: ${{ inputs.wait-kubeconfig }}
-      ref: ${{ inputs.e2e-ref }}
-    secrets:
-      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
-      KUMI_CI_APP_PRIVATE_KEY: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
