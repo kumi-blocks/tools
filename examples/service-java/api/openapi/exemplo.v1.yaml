@@ -1,0 +1,550 @@
+openapi: 3.1.0
+info:
+  contact:
+    name: Kumi
+    url: https://kumi.dev
+  description: Example of a Kumi Java service written code-first with springdoc.
+  license:
+    identifier: LicenseRef-Proprietary
+    name: Proprietary
+  title: Kumi Exemplo API
+  version: 1.0.0
+servers:
+- description: Edge
+  url: https://api.kumi.dev/exemplo
+tags:
+- description: Accounts and balances.
+  name: Accounts
+- description: Money between accounts.
+  name: Transfers
+paths:
+  /v1/accounts/{account_id}:
+    get:
+      description: Answers the account and its available balance.
+      operationId: getAccount
+      parameters:
+      - in: path
+        name: account_id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0001:
+                  summary: Validation failed
+                  value:
+                    code: KUMI-0001
+                    status: 400
+                    title: Validation failed
+                    type: https://kumi.dev/errors/KUMI-0001
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0001
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0002:
+                  summary: Unauthenticated
+                  value:
+                    code: KUMI-0002
+                    status: 401
+                    title: Unauthenticated
+                    type: https://kumi.dev/errors/KUMI-0002
+                KUMI-0013:
+                  summary: Tenant not resolved
+                  value:
+                    code: KUMI-0013
+                    status: 401
+                    title: Tenant not resolved
+                    type: https://kumi.dev/errors/KUMI-0013
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0002
+                      - KUMI-0013
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0004:
+                  summary: Insufficient scope
+                  value:
+                    code: KUMI-0004
+                    status: 403
+                    title: Insufficient scope
+                    type: https://kumi.dev/errors/KUMI-0004
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0004
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              examples:
+                EXEMPLO-0002:
+                  summary: Account not found
+                  value:
+                    code: EXEMPLO-0002
+                    status: 404
+                    title: Account not found
+                    type: https://kumi.dev/errors/EXEMPLO-0002
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - EXEMPLO-0002
+          description: Not Found
+        "429":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0012:
+                  summary: Quota exceeded
+                  value:
+                    code: KUMI-0012
+                    status: 429
+                    title: Quota exceeded
+                    type: https://kumi.dev/errors/KUMI-0012
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0012
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0014:
+                  summary: Internal error
+                  value:
+                    code: KUMI-0014
+                    status: 500
+                    title: Internal error
+                    type: https://kumi.dev/errors/KUMI-0014
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0014
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0015:
+                  summary: Service unavailable
+                  value:
+                    code: KUMI-0015
+                    status: 503
+                    title: Service unavailable
+                    type: https://kumi.dev/errors/KUMI-0015
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0015
+          description: Service Unavailable
+      security:
+      - bearerAuth:
+        - exemplo:accounts:read
+      summary: Get an account
+      tags:
+      - Accounts
+      x-kumi-error-codes:
+      - EXEMPLO-0002
+      - KUMI-0001
+      - KUMI-0002
+      - KUMI-0004
+      - KUMI-0012
+      - KUMI-0013
+      - KUMI-0014
+      - KUMI-0015
+      x-kumi-surface: query
+  /v1/transfers:
+    post:
+      description: "Moves amount from one account to another, atomically."
+      operationId: createTransfer
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferResponse"
+          description: Created
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0001:
+                  summary: Validation failed
+                  value:
+                    code: KUMI-0001
+                    status: 400
+                    title: Validation failed
+                    type: https://kumi.dev/errors/KUMI-0001
+                KUMI-0007:
+                  summary: Idempotency-Key header is required
+                  value:
+                    code: KUMI-0007
+                    status: 400
+                    title: Idempotency-Key header is required
+                    type: https://kumi.dev/errors/KUMI-0007
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0001
+                      - KUMI-0007
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0002:
+                  summary: Unauthenticated
+                  value:
+                    code: KUMI-0002
+                    status: 401
+                    title: Unauthenticated
+                    type: https://kumi.dev/errors/KUMI-0002
+                KUMI-0013:
+                  summary: Tenant not resolved
+                  value:
+                    code: KUMI-0013
+                    status: 401
+                    title: Tenant not resolved
+                    type: https://kumi.dev/errors/KUMI-0013
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0002
+                      - KUMI-0013
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0004:
+                  summary: Insufficient scope
+                  value:
+                    code: KUMI-0004
+                    status: 403
+                    title: Insufficient scope
+                    type: https://kumi.dev/errors/KUMI-0004
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0004
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              examples:
+                EXEMPLO-0002:
+                  summary: Account not found
+                  value:
+                    code: EXEMPLO-0002
+                    status: 404
+                    title: Account not found
+                    type: https://kumi.dev/errors/EXEMPLO-0002
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - EXEMPLO-0002
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              examples:
+                EXEMPLO-0001:
+                  summary: Insufficient funds
+                  value:
+                    code: EXEMPLO-0001
+                    status: 422
+                    title: Insufficient funds
+                    type: https://kumi.dev/errors/EXEMPLO-0001
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - EXEMPLO-0001
+          description: Unprocessable Content
+        "429":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0012:
+                  summary: Quota exceeded
+                  value:
+                    code: KUMI-0012
+                    status: 429
+                    title: Quota exceeded
+                    type: https://kumi.dev/errors/KUMI-0012
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0012
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0014:
+                  summary: Internal error
+                  value:
+                    code: KUMI-0014
+                    status: 500
+                    title: Internal error
+                    type: https://kumi.dev/errors/KUMI-0014
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0014
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0015:
+                  summary: Service unavailable
+                  value:
+                    code: KUMI-0015
+                    status: 503
+                    title: Service unavailable
+                    type: https://kumi.dev/errors/KUMI-0015
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/Problem"
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - KUMI-0015
+          description: Service Unavailable
+      security:
+      - bearerAuth:
+        - exemplo:transfers:write
+      summary: Create a transfer
+      tags:
+      - Transfers
+      x-kumi-error-codes:
+      - EXEMPLO-0001
+      - EXEMPLO-0002
+      - KUMI-0001
+      - KUMI-0002
+      - KUMI-0004
+      - KUMI-0007
+      - KUMI-0012
+      - KUMI-0013
+      - KUMI-0014
+      - KUMI-0015
+      x-kumi-surface: write
+components:
+  schemas:
+    AccountResponse:
+      type: object
+      properties:
+        balance:
+          type: integer
+          format: int64
+        id:
+          type: string
+    Problem:
+      type: object
+      description: RFC 9457 problem with the Kumi catalog code
+      properties:
+        code:
+          type: string
+          description: "Catalog code: decide by it"
+        detail:
+          type: string
+          description: What happened in this request
+        errors:
+          type: array
+          description: Fields that failed validation
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+              field:
+                type: string
+              message:
+                type: string
+        instance:
+          type: string
+          description: Path of the request
+        status:
+          type: integer
+          format: int32
+          description: HTTP status
+        title:
+          type: string
+          description: Title of the catalog code; never decide by it
+        type:
+          type: string
+          description: "URI of the error, https://kumi.dev/errors/<code>"
+      required:
+      - code
+      - status
+      - title
+      - type
+    TransferRequest:
+      type: object
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        from:
+          type: string
+          minLength: 1
+        to:
+          type: string
+          minLength: 1
+      required:
+      - from
+      - to
+    TransferResponse:
+      type: object
+      properties:
+        status:
+          type: string
+  securitySchemes:
+    bearerAuth:
+      bearerFormat: JWT
+      scheme: bearer
+      type: http
+x-kumi-errors:
+- code: EXEMPLO-0001
+  name: insufficient_funds
+  status: 422
+  title: Insufficient funds
+- code: EXEMPLO-0002
+  name: account_not_found
+  status: 404
+  title: Account not found
+- code: KUMI-0001
+  name: validation_failed
+  status: 400
+  title: Validation failed
+- code: KUMI-0002
+  name: unauthenticated
+  status: 401
+  title: Unauthenticated
+- code: KUMI-0004
+  name: insufficient_scope
+  status: 403
+  title: Insufficient scope
+- code: KUMI-0007
+  name: idempotency_key_required
+  status: 400
+  title: Idempotency-Key header is required
+- code: KUMI-0012
+  name: quota_exceeded
+  status: 429
+  title: Quota exceeded
+- code: KUMI-0013
+  name: tenant_not_resolved
+  status: 401
+  title: Tenant not resolved
+- code: KUMI-0014
+  name: internal
+  status: 500
+  title: Internal error
+- code: KUMI-0015
+  name: unavailable
+  status: 503
+  title: Service unavailable

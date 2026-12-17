@@ -3,15 +3,18 @@ server:
   forward-headers-strategy: framework
 
 springdoc:
-  # Design-first: the contract is a static file copied from api/openapi at build time. springdoc does not generate
-  # a document from the controllers, it only serves Swagger UI from the webjar (no CDN).
+  # Code-first: springdoc generates the document from the controllers, ErrorDocsCustomizer adds the catalog errors.
+  # Swagger UI comes from the webjar on the classpath (no CDN).
   api-docs:
-    enabled: false
+    enabled: ${API_DOCS_ENABLED:true}
+    path: /v1/docs/openapi
+    version: openapi_3_1
   swagger-ui:
     enabled: ${API_DOCS_ENABLED:true}
-    path: /v1/docs
-    url: ../exemplo.v1.yaml
+    path: /v1/docs/ui
     validator-url: none
     try-it-out-enabled: false
     supported-submit-methods: []
     disable-swagger-default-url: true
+  writer-with-order-by-keys: true
+  default-produces-media-type: application/json

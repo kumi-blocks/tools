@@ -1,11 +1,10 @@
 name: openapi
 
-# Example for a Java (Spring Boot) service. The export reads the contract from the built jar, so what is published
-# is what the binary serves.
+# Example for a Java (Spring Boot) service written code-first with springdoc. The export runs the contract test, which
+# writes what the application serves; api/openapi/exemplo.v1.yaml is the committed snapshot the drift gate compares.
 on:
   pull_request:
     branches: [develop]
-    paths: [api/openapi/**, src/**, pom.xml]
   push:
     tags: ["v*"]
 
@@ -22,8 +21,8 @@ jobs:
       language: java
       java-version: "21"
       export-command: >-
-        mvn -B -q -DskipTests package &&
-        unzip -p target/exemplo-*.jar BOOT-INF/classes/static/v1/docs/exemplo.v1.yaml
+        mvn -B -q test -Dtest=ContractTest -Dopenapi.export=target/openapi.yaml >&2 &&
+        cat target/openapi.yaml
       contract: api/openapi/exemplo.v1.yaml
       publish: ${{ github.ref_type == 'tag' }}
     secrets:
@@ -31,4 +30,3 @@ jobs:
       KUMI_CI_APP_PRIVATE_KEY: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
       KUMI_DOCS_APP_ID: ${{ secrets.KUMI_DOCS_APP_ID }}
       KUMI_DOCS_APP_PRIVATE_KEY: ${{ secrets.KUMI_DOCS_APP_PRIVATE_KEY }}
-      KUMI_PACKAGES_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN }}
