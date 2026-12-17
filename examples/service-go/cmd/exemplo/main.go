@@ -11,7 +11,7 @@ import (
 	"github.com/caarlos0/env/v11"
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
-	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
+	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
 	"github.com/kumi-blocks/tools/examples/service-go/internal/errcodes"
 	"github.com/kumi-blocks/tools/examples/service-go/internal/httpapi"
 )
@@ -42,12 +42,22 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	resolver, err := tenancy.NewStaticResolver(tenancy.Config{Mode: tenancy.ModeSingle, TenantID: os.Getenv("TENANCY_TENANT_ID"), Schema: "exemplo"})
+	tenants := registry.New()
+	feed, err := registry.NewFileFeed(registry.FileConfig{Path: envOr("TENANCY_FEED_FILE", "/etc/kumi/tenancy/tenants.json"), Logger: logger}, tenants)
+	if err != nil {
+		return err
+	}
+	go func() {
+		if err := feed.Run(context.Background()); err != nil {
+			logger.Error("tenant registry stopped", "error", err)
+		}
+	}()
+	gate, err := registry.NewGate(tenants, "exemplo")
 	if err != nil {
 		return err
 	}
 	router, err := httpapi.NewRouter(httpapi.RouterConfig{
-		Verifier: verifier, Resolver: resolver, Logger: logger,
+		Verifier: verifier, Resolver: gate, Logger: logger,
 		DocsMode: envOr("API_DOCS_MODE", httpapi.DocsPublic), Accounts: newMemoryAccounts(),
 	})
 	if err != nil {
