@@ -20,6 +20,7 @@ import (
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
 	"github.com/kumi-blocks/libs/kumi-testkit/go/authtest"
+	"github.com/kumi-blocks/libs/kumi-testkit/go/tenanttest"
 	"github.com/kumi-blocks/tools/examples/service-go/internal/errcodes"
 )
 
@@ -47,7 +48,13 @@ func (fakeAccounts) Transfer(_ context.Context, from, _ string, amount int64) er
 
 func newRouter(t *testing.T, docsMode string) http.Handler {
 	t.Helper()
-	resolver, err := tenancy.NewStaticResolver(tenancy.Config{Mode: tenancy.ModeSingle, TenantID: tenantID, Schema: "exemplo"})
+	id, err := ids.Parse(tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenants := tenanttest.NewFixture("exemplo", 0)
+	tenants.AddTenant(tenancy.Tenant{ID: id})
+	resolver, err := tenants.BuildGate()
 	if err != nil {
 		t.Fatal(err)
 	}

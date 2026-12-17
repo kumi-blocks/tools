@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ORG=kumi-blocks
-SERVICES=(core-kura edge-torii platform-hashira platform-kagi platform-nagare)
+SERVICES=(core-kura edge-torii platform-kagi platform-nagare)
 LIBS=(kumi-auth kumi-core kumi-events kumi-runtime kumi-store kumi-tenancy kumi-testkit kumi-java-parent)
 PLATFORM=(kumi-tools kumi-helm kumi-api-docs)
 

@@ -90,7 +90,7 @@ func TestTokenEndpointIssuesPlatformMachineTokens(t *testing.T) {
 	server := httptest.NewServer(newHandler(s, key))
 	defer server.Close()
 
-	form := url.Values{"grant_type": {"client_credentials"}, "scope": {"hashira:placement:read"}, "audience": {"hashira"}}
+	form := url.Values{"grant_type": {"client_credentials"}, "scope": {"kagi:tenants:write"}, "audience": {"kagi"}}
 	req, err := http.NewRequest(http.MethodPost, server.URL+tokenPath, strings.NewReader(form.Encode()))
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestTokenEndpointIssuesPlatformMachineTokens(t *testing.T) {
 	if token.Headers[0].KeyID != key.kid {
 		t.Fatalf("kid = %q", token.Headers[0].KeyID)
 	}
-	if claims.TID != defaultPlatform || claims.Scope != "hashira:placement:read" || claims.ClientID != "core-kura" || !claims.Audience.Contains("hashira") {
+	if claims.TID != defaultPlatform || claims.Scope != "kagi:tenants:write" || claims.ClientID != "core-kura" || !claims.Audience.Contains("kagi") {
 		t.Fatalf("claims = %+v", claims)
 	}
 }
