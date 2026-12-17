@@ -35,7 +35,7 @@ Na pasta de trabalho vale o checkout local; fora dela, o Makefile clona a tag `k
 |---|---|
 | `api-lint` | `buf lint` e `buf format` em `api/proto`, `vacuum` em `api/openapi/*.yaml`, `errgen` no `api/errors.yaml` (inclusive códigos citados no OpenAPI) |
 | `api-breaking` | compara com a última tag `v*` (ou `BREAKING_BASE`): `buf breaking`, `oasdiff breaking` e `errgen -against` |
-| `api-generate` | `errgen -assign` (numera os erros sem `code` e escreve no yaml), gera `api/gen/go` e roda `go mod tidy` nele |
+| `api-generate` | `errgen -assign` (numera os erros sem `code` e escreve no yaml), gera `api/gen/go` e roda `go mod tidy` nele. Ao lado do código do oapi-codegen, grava `openapi.yaml` (cópia byte a byte do contrato) e `contract.gen.go` com `GetContract()`. O `GetSpec()` do oapi-codegen não serve para isso: ele muda o documento (`operationId` com maiúscula, `required: false` removido). O serviço serve e publica o `GetContract()` |
 | `api-generate-java` / `api-build` | gera ou compila o Java de `api/gen/java/pom.xml`; `api-build` também compila o Go |
 | `api-check-gen` | regenera e falha se o gerado commitado estiver desatualizado |
 | `api-release VERSION=X.Y.Z` | mostra as tags `vX.Y.Z` e `api/gen/go/vX.Y.Z` e o `bump` do `kumi-api-docs`, sem criar nada |
