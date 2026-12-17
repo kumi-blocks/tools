@@ -5,14 +5,16 @@ Esqueleto do repositório unificado de documentação da Kumi (`kumi-blocks/api-
 ```
 docs.base.json            tema, cores e as abas fixas (guias gerais)
 docs.json                 gerado pelo scripts/build-nav.sh: base + uma aba por serviço
+erros.mdx                 gerado: o catálogo completo de erros, de x-kumi-errors de todos os serviços
 index.mdx                 página inicial
 services/<serviço>/
-  openapi.yaml            o contrato que o binário do serviço serve, byte a byte
+  openapi.yaml            o spec que o binário do serviço serve (gerado do código)
+  errors.mdx              gerado: códigos de erro por rota (x-kumi-error-codes) e o catálogo do serviço
   service.yaml            nome, título, prefixo na borda, versão e commit de origem
   changelog.mdx           uma <Update> por versão, a mais nova primeiro (oasdiff changelog)
   guides/*.mdx            opcional, guias do serviço, escritos à mão
-scripts/build-nav.sh      monta o docs.json; CHECK=1 só confere
-scripts/check.sh          vacuum, navegação, arquivos, servers e operationId repetido
+scripts/build-nav.sh      monta o docs.json e as páginas de erro; CHECK=1 só confere
+scripts/check.sh          vacuum, páginas geradas, arquivos, servers, operationId repetido e códigos de erro
 ```
 
 ## Como um serviço entra
@@ -28,7 +30,9 @@ Cada aba de serviço tem três grupos:
 
 - **Guias:** os `guides/*.mdx`, se existirem.
 - **Referência:** gerada pelo Mintlify a partir do `openapi.yaml`, uma página por operação, sem arquivo por operação aqui.
-- **Changelog.**
+- **Mudanças e erros:** o changelog e a tabela de erros por rota.
+
+A aba "Guias" leva também o `erros.mdx`, o catálogo de todos os códigos com os serviços que os usam.
 
 ## Regras do `check.sh`
 
@@ -37,6 +41,8 @@ Cada aba de serviço tem três grupos:
 - O `openapi.yaml` passa no vacuum com as regras do `kumi-apitools`.
 - Todo `servers[].url` termina com o `route_prefix` do serviço. Assim, o playground chama a rota que a borda serve.
 - Nenhum `operationId` se repete entre serviços: as páginas do Mintlify colidiriam.
+- Todo código que uma rota declara (`x-kumi-error-codes`) está no catálogo do serviço (`x-kumi-errors`).
+- Um código tem o mesmo status e título em todos os serviços (os `KUMI-*` vêm do mesmo `kumi-core`).
 
 ## Versionamento
 
@@ -46,16 +52,9 @@ Cada aba de serviço tem três grupos:
 
 ## Uso local
 
-`make nav`, `make check`, `make mint-validate` (instala o `mint` fixado no `package.json`) e `make dev`. O `services/exemplo` foi gerado pelo `publish.sh` a partir de `scripts/openapi/testdata/v1.yaml` do `tools`.
+`make nav`, `make check`, `make mint-validate` (instala o `mint` fixado no `package.json`) e `make dev`.
 
-## Rodado contra o Kura (2026-12-17)
+## Rodado em 2026-12-17
 
-`scripts/openapi/check.sh` com o contrato do Kura do `develop` e o `kumi-apitools` deste branch:
-
-- **Drift:** nenhum. O binário serve o `GetContract()`, igual ao YAML.
-- **Vacuum:** 100/100.
-- **oasdiff contra `v0.2.0`:** sem quebra; changelog com `timezone`, `closes` e transações agendadas.
-- **`publish.sh` com `mint validate` e `mint broken-links`:** passam.
-- **`check.sh`:** reprova o Kura até o contrato declarar `servers: https://api.kumi.dev/ledger`.
-
-Exportar pelo `GetSpecJSON()` do oapi-codegen dá drift (`operationId` com maiúscula, `required: false` removido). Foi isso que levou ao `GetContract()`.
+- **`services/exemplo`:** gerado pelo `publish.sh` a partir do spec que o exemplo huma (`../service-go`) serve. Passa no `make check` (vacuum 100/100), no `mint validate` e no `mint broken-links`.
+- **Kura:** o contrato atual, escrito à mão, passa no vacuum e no oasdiff contra a `v0.2.0`. O `check.sh` daqui o reprova até o `servers` terminar em `/ledger`. Na migração para o huma, o `servers` já nasce certo (ADR `10`).

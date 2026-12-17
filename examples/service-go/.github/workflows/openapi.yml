@@ -1,10 +1,11 @@
 name: openapi
 
-# Example for a Go service (Kura). On the PR it only checks; on a release tag it opens the docs pull request.
+# Example for a Go service written code-first with huma. On the PR it only checks; on a release tag it opens the
+# docs pull request. api/openapi/exemplo.v1.yaml is the committed snapshot of the generated document (reviewed in the
+# PR diff); the drift gate fails when the code serves something else.
 on:
   pull_request:
     branches: [develop]
-    paths: [api/openapi/**, api/gen/go/**, cmd/**]
   push:
     tags: ["v*"]
 
@@ -15,12 +16,12 @@ jobs:
   openapi:
     uses: kumi-blocks/tools/.github/workflows/openapi-publish.yml@main
     with:
-      service: kura
-      title: Kura Ledger
-      route-prefix: /ledger
+      service: exemplo
+      title: Exemplo
+      route-prefix: /exemplo
       language: go
-      export-command: go run ./cmd/core-kura openapi
-      contract: api/openapi/kura-ledger.v1.yaml
+      export-command: go run ./cmd/exemplo openapi
+      contract: api/openapi/exemplo.v1.yaml
       publish: ${{ github.ref_type == 'tag' }}
       allow-breaking: false
       auto-merge: true
