@@ -6,6 +6,7 @@ Ferramentas de desenvolvimento da Kumi num repositório só.
 |---|---|
 | `kumi-apitools/` | regras e geradores de contrato e de catálogo de erros (ADR-0009), versionado pelas tags `kumi-apitools/vX.Y.Z` |
 | `dev-issuer/` | emissor de tokens só para o compose local (`make token` na raiz do workspace) |
+| `kumi-license/` | emissão interna da licença e do `tenants.json` do BYOC (ADR 22); não vai para o cliente |
 
 ## Build fora do workspace
 
