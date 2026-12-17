@@ -15,7 +15,8 @@
           {
             "group": "Comece aqui",
             "pages": [
-              "index"
+              "index",
+              "erros"
             ]
           }
         ]
@@ -28,9 +29,10 @@
             "openapi": "services/exemplo/openapi.yaml"
           },
           {
-            "group": "Changelog",
+            "group": "Mudanças e erros",
             "pages": [
-              "services/exemplo/changelog"
+              "services/exemplo/changelog",
+              "services/exemplo/errors"
             ]
           }
         ]

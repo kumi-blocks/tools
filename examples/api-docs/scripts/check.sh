@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the docs repository as a whole: docs.json matches services/, every service has its files, each document
 # passes the same lint the services run, no operationId repeats across services (Mintlify pages would collide) and
-# every server URL ends with the route prefix the edge serves the service under.
+# every server URL ends with the route prefix the edge serves the service under, every code a route declares is in
+# the service catalog (x-kumi-errors) and a code means the same status and title in every service.
 # VACUUM and VACUUM_RULESET come from the environment (see Makefile).
 set -euo pipefail
 
@@ -13,7 +14,8 @@ status=0
 CHECK=1 ./scripts/build-nav.sh || status=1
 
 ids="$(mktemp)"
-trap 'rm -f "$ids"' EXIT
+codes="$(mktemp)"
+trap 'rm -f "$ids" "$codes"' EXIT
 for dir in services/*/; do
   [ -d "$dir" ] || continue
   dir="${dir%/}"
@@ -33,7 +35,22 @@ for dir in services/*/; do
     fi
   done < <(yq -r '.servers[].url' "${dir}/openapi.yaml")
   yq -r '.paths[][] | select(has("operationId")) | .operationId' "${dir}/openapi.yaml" | sed "s|$| ${dir}|" >>"$ids"
+  if [ "$(yq -r 'has("x-kumi-errors")' "${dir}/openapi.yaml")" = true ]; then
+    unknown="$(yq -r '(.["x-kumi-errors"] | map(.code)) as $known | [.paths[][] | select(has("x-kumi-error-codes")) | .["x-kumi-error-codes"][]] | unique | .[] | select(. as $c | $known | contains([$c]) | not)' "${dir}/openapi.yaml")"
+    if [ -n "$unknown" ]; then
+      echo "check: ${dir}/openapi.yaml routes declare codes missing from x-kumi-errors: ${unknown//$'\n'/ }" >&2
+      status=1
+    fi
+    yq -r '.["x-kumi-errors"][] | .code + " " + (.status | tostring) + " " + .title' "${dir}/openapi.yaml" >>"$codes"
+  fi
 done
+
+conflicting="$(sort -u "$codes" | awk '{print $1}' | uniq -d)"
+if [ -n "$conflicting" ]; then
+  echo "check: same code with different status or title across services:" >&2
+  for code in $conflicting; do sort -u "$codes" | grep "^${code} " >&2; done
+  status=1
+fi
 
 dups="$(awk '{print $1}' "$ids" | sort | uniq -d)"
 if [ -n "$dups" ]; then

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # backticks in expected text are markdown
 # Tests check.sh, publish.sh and the docs skeleton scripts against testdata/v1.yaml and versions derived from it.
 # VACUUM, OASDIFF and VACUUM_RULESET come from the environment (make test installs them from kumi-apitools).
 set -euo pipefail
@@ -37,7 +38,7 @@ expect() {
 
 v1="$here/testdata/v1.yaml"
 added="$work/added.yaml"
-yq '.paths["/v1/health"] = .paths["/v1/ping"] | .paths["/v1/health"].get.operationId = "exemploHealth"' "$v1" >"$added"
+yq '.paths["/v1/holders/{account_id}"] = .paths["/v1/accounts/{account_id}"] | .paths["/v1/holders/{account_id}"].get.operationId = "getHolder"' "$v1" >"$added"
 yq '.info.description = ""' "$v1" >"$work/unlinted.yaml"
 
 run_check() {
@@ -73,13 +74,26 @@ expect "changelog is newest first" test "$(grep -o 'label="[^"]*"' "$docs/servic
 expect "breaking version is marked" grep -q "quebra compatibilidade" "$docs/services/exemplo/changelog.mdx"
 expect "service.yaml has the last version" test "$(yq -r .version "$docs/services/exemplo/service.yaml")" = 1.0.0
 expect "navigation has the service tab" test "$(jq -r '.navigation.tabs[1].groups[0].openapi' "$docs/docs.json")" = services/exemplo/openapi.yaml
+expect "navigation has the errors page" test "$(jq -r '.navigation.tabs[1].groups[1].pages[1]' "$docs/docs.json")" = services/exemplo/errors
+expect "errors page lists the codes of each route" grep -q '| `POST /v1/transfers` | `EXEMPLO-0001`, `EXEMPLO-0002`, `KUMI-0001`' "$docs/services/exemplo/errors.mdx"
+expect "catalog page lists every code" grep -q '| `EXEMPLO-0001` | 422 | Insufficient funds | exemplo |' "$docs/erros.mdx"
 check "bad service name" "lowercase" publish 0.1.0 "$work/first" Exemplo
 check "docs check passes" ok "$docs/scripts/check.sh"
+
+yq -i '.paths["/v1/transfers"].post["x-kumi-error-codes"] += ["EXEMPLO-0999"]' "$docs/services/exemplo/openapi.yaml"
+check "route code missing from the catalog fails" "missing from x-kumi-errors" "$docs/scripts/check.sh"
+check "stale errors page fails" "errors.mdx is out of date" env CHECK=1 "$docs/scripts/build-nav.sh"
+cp "$work/allowed/openapi.yaml" "$docs/services/exemplo/openapi.yaml"
+"$docs/scripts/build-nav.sh" >/dev/null
 cp -R "$docs/services/exemplo" "$docs/services/outro"
 yq -i '.name = "outro"' "$docs/services/outro/service.yaml"
 check "stale navigation fails" "out of date" env CHECK=1 "$docs/scripts/build-nav.sh"
 "$docs/scripts/build-nav.sh" >/dev/null
 check "operationId repeated across services fails" "more than one service" "$docs/scripts/check.sh"
+yq -i '(.paths[][] | select(has("operationId")) | .operationId) |= "outro" + .' "$docs/services/outro/openapi.yaml"
+yq -i '(.["x-kumi-errors"][] | select(.code == "KUMI-0002") | .status) = 410' "$docs/services/outro/openapi.yaml"
+"$docs/scripts/build-nav.sh" >/dev/null
+check "same code with another status in another service fails" "different status or title" "$docs/scripts/check.sh"
 
 if [ "$failures" -ne 0 ]; then
   echo "${failures} failure(s)"
