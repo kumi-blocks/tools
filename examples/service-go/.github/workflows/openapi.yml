@@ -1,0 +1,31 @@
+name: openapi
+
+# Example for a Go service (Kura). On the PR it only checks; on a release tag it opens the docs pull request.
+on:
+  pull_request:
+    branches: [develop]
+    paths: [api/openapi/**, api/gen/go/**, cmd/**]
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  openapi:
+    uses: kumi-blocks/tools/.github/workflows/openapi-publish.yml@main
+    with:
+      service: kura
+      title: Kura Ledger
+      route-prefix: /ledger
+      language: go
+      export-command: go run ./cmd/core-kura openapi
+      contract: api/openapi/kura-ledger.v1.yaml
+      publish: ${{ github.ref_type == 'tag' }}
+      allow-breaking: false
+      auto-merge: true
+    secrets:
+      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
+      KUMI_CI_APP_PRIVATE_KEY: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
+      KUMI_DOCS_APP_ID: ${{ secrets.KUMI_DOCS_APP_ID }}
+      KUMI_DOCS_APP_PRIVATE_KEY: ${{ secrets.KUMI_DOCS_APP_PRIVATE_KEY }}

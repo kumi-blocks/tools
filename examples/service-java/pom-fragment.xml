@@ -1,0 +1,85 @@
+<!--
+  Fragment of a Spring Boot 4.2 service pom.xml (springdoc 3.x is the line for Boot 4; Boot 3 uses springdoc 2.x).
+  1. openapi-generator generates the server interfaces from the contract (design-first, as kumi-apitools does for
+     the clients): the controllers implement them, so a contract change that the code does not follow fails the build.
+  2. maven-resources copies the contract, byte for byte, into the jar at static/v1/docs/exemplo.v1.yaml.
+  3. springdoc only serves Swagger UI from the webjar, pointing at that file (application.yaml).
+-->
+<project>
+  <properties>
+    <springdoc.version>3.3.0</springdoc.version>
+    <openapi-generator.version>7.28.0</openapi-generator.version>
+    <kumi.contract>${project.basedir}/api/openapi/exemplo.v1.yaml</kumi.contract>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.springdoc</groupId>
+      <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+      <version>${springdoc.version}</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.openapitools</groupId>
+        <artifactId>openapi-generator-maven-plugin</artifactId>
+        <version>${openapi-generator.version}</version>
+        <executions>
+          <execution>
+            <id>server-interfaces</id>
+            <goals>
+              <goal>generate</goal>
+            </goals>
+            <configuration>
+              <inputSpec>${kumi.contract}</inputSpec>
+              <generatorName>spring</generatorName>
+              <output>${project.build.directory}/generated-sources/openapi</output>
+              <apiPackage>tech.kumi.exemplo.api</apiPackage>
+              <modelPackage>tech.kumi.exemplo.api.model</modelPackage>
+              <addCompileSourceRoot>true</addCompileSourceRoot>
+              <generateApiTests>false</generateApiTests>
+              <generateModelTests>false</generateModelTests>
+              <generateSupportingFiles>false</generateSupportingFiles>
+              <configOptions>
+                <interfaceOnly>true</interfaceOnly>
+                <skipDefaultInterface>true</skipDefaultInterface>
+                <useTags>true</useTags>
+                <useJakartaEe>true</useJakartaEe>
+                <documentationProvider>none</documentationProvider>
+                <openApiNullable>false</openApiNullable>
+                <sourceFolder>src/main/java</sourceFolder>
+              </configOptions>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>contract</id>
+            <phase>process-resources</phase>
+            <goals>
+              <goal>copy-resources</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.outputDirectory}/static/v1/docs</outputDirectory>
+              <resources>
+                <resource>
+                  <directory>${project.basedir}/api/openapi</directory>
+                  <includes>
+                    <include>exemplo.v1.yaml</include>
+                  </includes>
+                  <filtering>false</filtering>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

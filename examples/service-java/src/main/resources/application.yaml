@@ -1,0 +1,17 @@
+server:
+  # The edge strips /exemplo and sends X-Forwarded-Prefix: /exemplo, so springdoc's redirect keeps the prefix.
+  forward-headers-strategy: framework
+
+springdoc:
+  # Design-first: the contract is a static file copied from api/openapi at build time. springdoc does not generate
+  # a document from the controllers, it only serves Swagger UI from the webjar (no CDN).
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:true}
+    path: /v1/docs
+    url: ../exemplo.v1.yaml
+    validator-url: none
+    try-it-out-enabled: false
+    supported-submit-methods: []
+    disable-swagger-default-url: true
