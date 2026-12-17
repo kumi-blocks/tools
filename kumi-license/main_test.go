@@ -245,6 +245,16 @@ func TestLicenseFromAnUntrustedKeyIsRefused(t *testing.T) {
 	}
 }
 
+func TestReleaseKeysRefuseALicenseFromAnotherKey(t *testing.T) {
+	h := newHarness(buildPEMKey(t, true))
+	file := filepath.Join(h.issueBYOC(t, expiresAt), licenseFileName)
+
+	_, err := h.run("verify", "-file", file, "-at", notBefore.Add(time.Hour).Format(time.RFC3339))
+	if !errors.Is(err, license.ErrInvalid) || !strings.Contains(err.Error(), "unknown key") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestExpiredLicenseBlocksAdminAndFailsVerify(t *testing.T) {
 	h := newHarness(buildPEMKey(t, false))
 	trusted := h.trustOwnKey(t)
@@ -391,7 +401,6 @@ func TestCommandErrors(t *testing.T) {
 		{"byoc bad status", nil, key, slices.Concat(byoc, []string{"-tenant-id", tenantID, "-tenant-status", "paused"}), "unknown status"},
 		{"tenants without out", nil, "", []string{"write-tenants", "-tenant-id", tenantID, "-products", "kura"}, "-out"},
 		{"tenants without products", nil, "", []string{"write-tenants", "-tenant-id", tenantID, "-out", filepath.Join(t.TempDir(), "t.json")}, "-products"},
-		{"no embedded keys", nil, key, []string{"verify", "-file", "x"}, "no trusted"},
 		{"bad verify time", nil, key, []string{"verify", "-file", "x", "-at", "now"}, "-at"},
 		{"missing trusted file", nil, key, []string{"verify", "-file", "x", "-trusted-keys", filepath.Join(t.TempDir(), "none.json")}, "no such file"},
 	}
