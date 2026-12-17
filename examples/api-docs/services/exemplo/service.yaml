@@ -1,0 +1,5 @@
+name: exemplo
+title: Exemplo
+route_prefix: /exemplo
+version: 0.1.0
+source: kumi-blocks/exemplo@0000000

@@ -1,0 +1,55 @@
+openapi: 3.1.0
+info:
+  title: Kumi Exemplo API
+  version: 1.0.0
+  description: Serviço de exemplo do esqueleto do repositório de documentação.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+  contact:
+    name: Kumi
+    url: https://kumi.dev
+servers:
+  - url: https://api.kumi.dev/exemplo
+    description: Borda
+tags:
+  - name: Ping
+    description: Saúde do serviço.
+security:
+  - bearerAuth: []
+paths:
+  /v1/ping:
+    get:
+      operationId: exemploPing
+      summary: Responde se o serviço está no ar
+      description: Responde se o serviço está no ar.
+      tags:
+        - Ping
+      security:
+        - bearerAuth:
+            - exemplo:ping:read
+      responses:
+        "200":
+          description: O serviço está no ar.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pong'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Pong:
+      type: object
+      description: Resposta do ping.
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          description: Sempre `ok`.
+          examples:
+            - ok
