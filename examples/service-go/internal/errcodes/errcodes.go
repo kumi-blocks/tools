@@ -1,5 +1,5 @@
 // Package errcodes is the error catalog of the service, written in Go: the source of the codes, of the OpenAPI
-// responses (kumierr) and of the docs catalog. It replaces api/errors.yaml and the errgen output.
+// responses (kumi-openapi apierr) and of the docs catalog. It replaces api/errors.yaml and the errgen output.
 package errcodes
 
 import "github.com/kumi-blocks/libs/kumi-core/go/errs"

@@ -7,7 +7,7 @@ Hoje não há produto Java. Este é o padrão para o primeiro, igual ao do Go: *
 | Documento | `springdoc-openapi-starter-webmvc-ui` 3.3.0 (Spring Boot 4.2), OpenAPI 3.1, chaves ordenadas (`writer-with-order-by-keys`) para o snapshot ser estável |
 | Escopo por rota | `@Operation(security = @SecurityRequirement(name = "bearerAuth", scopes = "..."))`, um escopo por operação, como o `NewRoutePolicyFromOpenAPI` exige |
 | Erros | `errors/ErrorCode` (catálogo), `KumiException`, `ProblemAdvice` (`@RestControllerAdvice` que responde `application/problem+json` RFC 9457 com `code` e `errors`), `@DeclaredErrors` por operação |
-| Erros no spec | `ErrorDocsCustomizer`: por status, `allOf[Problem, enum dos códigos]`, um exemplo por código e `x-kumi-error-codes` (a cadeia comum mais os declarados); `x-kumi-errors` com o catálogo. Mesmo formato do `kumierr` em Go, então as páginas de erro do repo de docs servem aos dois |
+| Erros no spec | `ErrorDocsCustomizer`: por status, `allOf[Problem, enum dos códigos]`, um exemplo por código e `x-kumi-error-codes` (a cadeia comum mais os declarados); `x-kumi-errors` com o catálogo. Mesmo formato do `apierr` (`kumi-openapi`) em Go, então as páginas de erro do repo de docs servem aos dois |
 | Swagger UI | webjar do springdoc, sem CDN. UI em `/v1/docs/ui` (arquivos em `/v1/docs/swagger-ui/`), documento em `/v1/docs/openapi` e `/v1/docs/openapi.yaml`. Validador externo e "Try it out" desligados |
 | Teste de contrato | `ContractTest`: snapshot igual ao servido, escopos no spec, todo código respondido declarado na rota (pelo `BEST_MATCHING_PATTERN`), todo código do catálogo declarado em alguma rota, UI servida do jar |
 | Export no CI | `mvn test -Dtest=ContractTest -Dopenapi.export=target/openapi.yaml` e `cat`; o `contract` do workflow é o snapshot |
@@ -22,7 +22,7 @@ Comandos:
 - **Variável:** `API_DOCS_ENABLED=false` desliga a UI e o documento.
 - **Protegida:** com Spring Security, `/v1/docs/**` exige token.
 - **Pública:** `permitAll()` só em `GET /v1/docs/**`.
-- **Cabeçalhos:** os mesmos do pacote Go (`kumi-apidocs`), por `headers()` do Spring Security, principalmente a CSP com `connect-src 'self'` e `frame-ancestors 'none'`. A página do springdoc tem script inline, então a CSP aqui precisa de `script-src 'self' 'unsafe-inline'`.
+- **Cabeçalhos:** os mesmos do pacote Go (`kumi-openapi/apidocs`), por `headers()` do Spring Security, principalmente a CSP com `connect-src 'self'` e `frame-ancestors 'none'`. A página do springdoc tem script inline, então a CSP aqui precisa de `script-src 'self' 'unsafe-inline'`.
 - **Prefixo:** a borda tira `/exemplo` e manda `X-Forwarded-Prefix`; `forward-headers-strategy: framework` faz o redirect da UI manter o prefixo. Isso não é coberto pelo MockMvc, porque o filtro só entra com o servidor real.
 
 ## Diferenças em relação ao Go

@@ -9,8 +9,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/kumi-blocks/libs/kumi-apierr/go/kumierr"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
+	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
 	"github.com/kumi-blocks/tools/examples/service-go/internal/errcodes"
 )
 
@@ -53,7 +53,7 @@ type TransferOutput struct {
 }
 
 // NewConfig is the huma configuration of every Kumi service: OpenAPI 3.1, no docs, spec or schema routes of huma
-// (kumi-apidocs serves them, embedded), no $schema link added to bodies, and the bearer scheme kumi-auth reads.
+// (kumi-openapi apidocs serves them, embedded), no $schema link added to bodies, and the bearer scheme kumi-auth reads.
 func NewConfig() huma.Config {
 	config := huma.DefaultConfig("Kumi Exemplo API", "1.0.0")
 	config.Info.Description = "Example of a Kumi service written code-first with huma."
@@ -78,9 +78,9 @@ func NewConfig() huma.Config {
 // route policy from it), its CQRS surface and the catalog errors it can return.
 func NewAPI(mux humago.Mux, accounts Accounts) huma.API {
 	api := humago.New(mux, NewConfig())
-	kumierr.Install(api, errcodes.ListCatalog())
+	apierr.Install(api, errcodes.ListCatalog())
 
-	huma.Register(api, kumierr.Declare(huma.Operation{
+	huma.Register(api, apierr.Declare(huma.Operation{
 		OperationID: "getAccount",
 		Method:      http.MethodGet,
 		Path:        "/v1/accounts/{account_id}",
@@ -100,7 +100,7 @@ func NewAPI(mux humago.Mux, accounts Accounts) huma.API {
 		return out, nil
 	})
 
-	huma.Register(api, kumierr.Declare(huma.Operation{
+	huma.Register(api, apierr.Declare(huma.Operation{
 		OperationID:   "createTransfer",
 		Method:        http.MethodPost,
 		Path:          "/v1/transfers",

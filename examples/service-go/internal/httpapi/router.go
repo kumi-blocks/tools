@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/kumi-blocks/libs/kumi-apidocs/go/apidocs"
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
+	"github.com/kumi-blocks/libs/kumi-openapi/go/apidocs"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
 )
 

@@ -14,10 +14,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kumi-blocks/libs/kumi-apierr/go/kumierr"
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
 	"github.com/kumi-blocks/libs/kumi-testkit/go/authtest"
 	"github.com/kumi-blocks/tools/examples/service-go/internal/errcodes"
@@ -125,7 +125,7 @@ func TestRoutePolicyComesFromTheGeneratedSpec(t *testing.T) {
 // TestEveryAnsweredCodeIsDeclared drives each route through the real chain (kumi-auth, tenancy, huma) and fails when
 // a route answers a code its operation does not declare, or when a catalog code is declared by no route.
 func TestEveryAnsweredCodeIsDeclared(t *testing.T) {
-	recorder := kumierr.NewRecorder()
+	recorder := apierr.NewRecorder()
 	h := recorder.Wrap(newRouter(t, DocsOff))
 	idem := http.Header{"Idempotency-Key": {"k1"}}
 	cases := []struct {
@@ -159,7 +159,7 @@ func TestEveryAnsweredCodeIsDeclared(t *testing.T) {
 	if err != nil || len(undeclared) > 0 {
 		t.Errorf("codes answered but not declared: %v %v", undeclared, err)
 	}
-	undocumented, err := kumierr.FindUndocumented(spec, errcodes.ListCatalog()...)
+	undocumented, err := apierr.FindUndocumented(spec, errcodes.ListCatalog()...)
 	if err != nil || len(undocumented) > 0 {
 		t.Errorf("catalog codes no route declares: %v %v", undocumented, err)
 	}
