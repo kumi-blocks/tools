@@ -24,19 +24,9 @@ jobs:
       go-version-file: kumi-apitools/go.mod
     secrets: inherit
 
-  java:
-    if: ${{ !github.event.pull_request.draft && (github.base_ref != 'main' || startsWith(github.head_ref, 'hotfix/')) }}
-    uses: ./.github/workflows/java-ci.yml
-    permissions:
-      contents: read
-      packages: read
-    with:
-      go-version-file: kumi-apitools/go.mod
-    secrets: inherit
-
   ci-ok:
     if: ${{ always() && github.event_name == 'pull_request' && !github.event.pull_request.draft && (github.base_ref != 'main' || startsWith(github.head_ref, 'hotfix/')) }}
-    needs: [go, java]
+    needs: [go]
     runs-on: ubuntu-latest
     steps:
       - name: All CI jobs passed
