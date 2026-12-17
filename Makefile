@@ -1,6 +1,6 @@
 .PHONY: test lint
 
-GO_TOOLS := dev-issuer
+GO_TOOLS := dev-issuer kumi-license
 ACTIONLINT_VERSION := v1.7.12
 
 test:

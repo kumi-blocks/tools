@@ -14,4 +14,7 @@ coverage.html
 *.log
 
 /dev-issuer/dev-issuer
+/kumi-license/kumi-license
+*.jwt
+*.age
 /smoke/smoke
