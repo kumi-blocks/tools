@@ -80,6 +80,19 @@ expect "catalog page lists every code" grep -q '| `EXEMPLO-0001` | 422 | Insuffi
 check "bad service name" "lowercase" publish 0.1.0 "$work/first" Exemplo
 check "docs check passes" ok "$docs/scripts/check.sh"
 
+spec="$docs/services/exemplo/openapi.yaml"
+cp "$spec" "$work/published.yaml"
+yq -i '.servers[].url |= sub("/exemplo$"; "") | .paths |= with_entries(.key = "/exemplo" + .key)' "$spec"
+"$docs/scripts/build-nav.sh" >/dev/null
+check "route prefix in the paths passes" ok "$docs/scripts/check.sh"
+yq -i '.servers[].url += "/exemplo"' "$spec"
+check "route prefix twice fails" "exactly once" "$docs/scripts/check.sh"
+yq -i '.servers[].url |= sub("/exemplo$"; "") | .paths |= with_entries(.key |= sub("^/exemplo"; ""))' "$spec"
+"$docs/scripts/build-nav.sh" >/dev/null
+check "route without the prefix fails" "exactly once" "$docs/scripts/check.sh"
+cp "$work/published.yaml" "$spec"
+"$docs/scripts/build-nav.sh" >/dev/null
+
 yq -i '.paths["/v1/transfers"].post["x-kumi-error-codes"] += ["EXEMPLO-0999"]' "$docs/services/exemplo/openapi.yaml"
 check "route code missing from the catalog fails" "missing from x-kumi-errors" "$docs/scripts/check.sh"
 check "stale errors page fails" "errors.mdx is out of date" env CHECK=1 "$docs/scripts/build-nav.sh"

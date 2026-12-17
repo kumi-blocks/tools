@@ -37,7 +37,7 @@ A aba "Guias" leva também o `erros.mdx`, o catálogo de todos os códigos com o
 - O `docs.json` precisa ser o que o `build-nav.sh` gera.
 - Todo serviço tem `openapi.yaml`, `service.yaml` e `changelog.mdx`.
 - O `openapi.yaml` passa no vacuum com as regras do `kumi-apitools`.
-- Todo `servers[].url` termina com o `route_prefix` do serviço. Assim, o playground chama a rota que a borda serve.
+- Cada caminho do servidor somado a cada caminho de operação começa com o `route_prefix` do serviço, uma vez só. O prefixo pode estar no `servers[].url` ou nos caminhos (ADR 12). Assim, o playground chama a rota que a borda serve.
 - Nenhum `operationId` se repete entre serviços: as páginas do Mintlify colidiriam.
 - Todo código que uma rota declara (`x-kumi-error-codes`) está no catálogo do serviço (`x-kumi-errors`).
 - Um código tem o mesmo status e título em todos os serviços (os `KUMI-*` vêm do mesmo `kumi-core`).
