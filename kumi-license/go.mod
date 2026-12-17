@@ -25,14 +25,11 @@ require (
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
-	go.yaml.in/yaml/v3 v3.0.6 // indirect
 )
 
 replace github.com/kumi-blocks/libs/kumi-core/go => ../../libs/kumi-core/go
 
 replace github.com/kumi-blocks/libs/kumi-events/go => ../../libs/kumi-events/go
-
-replace github.com/kumi-blocks/libs/kumi-hashira-client/go => ../../libs/kumi-hashira-client/go
 
 replace github.com/kumi-blocks/libs/kumi-keys/go => ../../libs/kumi-keys/go
 
