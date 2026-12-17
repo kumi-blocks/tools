@@ -15,7 +15,7 @@ import (
 )
 
 func TestMintedTokenVerifiesAgainstServedJWKS(t *testing.T) {
-	s := settings{seed: defaultSeed, issuer: defaultIssuer, audience: defaultAudience, tenants: listTenants(defaultTenants, defaultPlatform)}
+	s := settings{seed: defaultSeed, issuer: defaultIssuer, audience: defaultAudience}
 	key := deriveKey(s.seed)
 	server := httptest.NewServer(newHandler(s, key))
 	defer server.Close()
@@ -33,12 +33,12 @@ func TestMintedTokenVerifiesAgainstServedJWKS(t *testing.T) {
 	if err = mint(s, []string{"--tid", "01990000-0000-7000-8000-00000000000a", "--scope", "a:read,a:write", "--scope", "b:read"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	token, err := jwt.ParseSigned(strings.TrimSpace(out.String()), []jose.SignatureAlgorithm{jose.EdDSA})
+	token, err := jwt.ParseSigned(strings.TrimSpace(out.String()), []jose.SignatureAlgorithm{jose.ES256})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if token.Headers[0].KeyID != "01990000-0000-7000-8000-00000000000a-v1" {
-		t.Fatalf("kid = %q, want the tenant's", token.Headers[0].KeyID)
+	if token.Headers[0].KeyID != key.kid || token.Headers[0].ExtraHeaders[jose.HeaderType] != accessTokenType {
+		t.Fatalf("header = %+v, want the issuer kid and typ at+jwt", token.Headers[0])
 	}
 	keys := jwks.Key(token.Headers[0].KeyID)
 	if len(keys) != 1 {
@@ -73,14 +73,14 @@ func TestDerivedKeyIsStable(t *testing.T) {
 	}
 }
 
-func TestJWKSPublishesTheKidOfEachTenant(t *testing.T) {
-	tenants := listTenants(" 01990000-0000-7000-8000-00000000000a, ,"+defaultPlatform, defaultPlatform)
-	if len(tenants) != 2 || tenants[0] != defaultPlatform {
-		t.Fatalf("tenants = %v", tenants)
-	}
-	jwks := deriveKey("x").toJWKS(tenants)
-	if len(jwks.Key(defaultPlatform+"-v1")) != 1 || len(jwks.Key("01990000-0000-7000-8000-00000000000a-v1")) != 1 {
+func TestJWKSPublishesOneES256KeyWithAnOpaqueKid(t *testing.T) {
+	key := deriveKey("x")
+	jwks := key.toJWKS()
+	if len(jwks.Keys) != 1 || jwks.Keys[0].KeyID != key.kid || jwks.Keys[0].Algorithm != string(jose.ES256) || !strings.HasPrefix(key.kid, "dev-issuer-") {
 		t.Fatalf("jwks = %+v", jwks)
+	}
+	if key.kid == deriveKey("y").kid {
+		t.Fatal("kid must depend on the key")
 	}
 }
 
@@ -110,7 +110,7 @@ func TestTokenEndpointIssuesPlatformMachineTokens(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || body.TokenType != "Bearer" || body.ExpiresIn != 3600 {
 		t.Fatalf("status = %d body = %+v err = %v", resp.StatusCode, body, err)
 	}
-	token, err := jwt.ParseSigned(body.AccessToken, []jose.SignatureAlgorithm{jose.EdDSA})
+	token, err := jwt.ParseSigned(body.AccessToken, []jose.SignatureAlgorithm{jose.ES256})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestTokenEndpointIssuesPlatformMachineTokens(t *testing.T) {
 	if err := token.Claims(key.private.Public(), &claims); err != nil {
 		t.Fatal(err)
 	}
-	if token.Headers[0].KeyID != defaultPlatform+"-v1" {
+	if token.Headers[0].KeyID != key.kid {
 		t.Fatalf("kid = %q", token.Headers[0].KeyID)
 	}
 	if claims.TID != defaultPlatform || claims.Scope != "hashira:placement:read" || claims.ClientID != "core-kura" || !claims.Audience.Contains("hashira") {

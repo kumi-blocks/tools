@@ -2,18 +2,20 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -28,15 +30,15 @@ const (
 	defaultAudience = "kura"
 	defaultAddr     = ":8085"
 	defaultPlatform = "01990000-0000-7000-8000-000000000001"
-	defaultTenants  = "01990000-0000-7000-8000-00000000000a,01990000-0000-7000-8000-00000000000b"
-	keyIDSuffix     = "-v1"
+	accessTokenType = "at+jwt"
 	tokenPath       = "/oauth2/token"
 	machineTokenTTL = time.Hour
 	jwksPath        = "/.well-known/jwks.json"
 )
 
 type signingKey struct {
-	private ed25519.PrivateKey
+	private *ecdsa.PrivateKey
+	kid     string
 }
 
 type settings struct {
@@ -45,7 +47,6 @@ type settings struct {
 	audience       string
 	addr           string
 	platformTenant string
-	tenants        []string
 }
 
 func main() {
@@ -64,7 +65,6 @@ func run(args []string, out io.Writer) error {
 
 		platformTenant: readEnv("DEV_ISSUER_PLATFORM_TENANT", defaultPlatform),
 	}
-	s.tenants = listTenants(readEnv("DEV_ISSUER_TENANTS", defaultTenants), s.platformTenant)
 	command := "serve"
 	if len(args) > 0 {
 		command, args = args[0], args[1:]
@@ -88,30 +88,27 @@ func readEnv(key, fallback string) string {
 	return fallback
 }
 
-// listTenants is every tenant the JWKS publishes a kid for: the verifiers only accept a kid of the token's own tenant.
-func listTenants(configured, platform string) []string {
-	tenants := []string{platform}
-	for _, tid := range strings.Split(configured, ",") {
-		if tid = strings.TrimSpace(tid); tid != "" && !slices.Contains(tenants, tid) {
-			tenants = append(tenants, tid)
-		}
-	}
-	return tenants
-}
-
-func buildKeyID(tenantID string) string { return tenantID + keyIDSuffix }
-
+// deriveKey turns the seed into a P-256 key with an opaque kid. One key signs every tenant, as the real issuer does.
 func deriveKey(seed string) signingKey {
 	sum := sha256.Sum256([]byte(seed))
-	return signingKey{private: ed25519.NewKeyFromSeed(sum[:])}
+	curve := elliptic.P256()
+	d := new(big.Int).SetBytes(sum[:])
+	d.Mod(d, new(big.Int).Sub(curve.Params().N, big.NewInt(1)))
+	d.Add(d, big.NewInt(1))
+	private, err := ecdsa.ParseRawPrivateKey(curve, d.FillBytes(make([]byte, 32)))
+	if err != nil {
+		panic(fmt.Sprintf("dev-issuer: derive key: %v", err))
+	}
+	public, err := private.PublicKey.Bytes()
+	if err != nil {
+		panic(fmt.Sprintf("dev-issuer: encode key: %v", err))
+	}
+	kidSum := sha256.Sum256(public)
+	return signingKey{private: private, kid: "dev-issuer-" + base64.RawURLEncoding.EncodeToString(kidSum[:])[:16]}
 }
 
-func (k signingKey) toJWKS(tenants []string) jose.JSONWebKeySet {
-	keys := make([]jose.JSONWebKey, 0, len(tenants))
-	for _, tid := range tenants {
-		keys = append(keys, jose.JSONWebKey{Key: k.private.Public(), KeyID: buildKeyID(tid), Algorithm: string(jose.EdDSA), Use: "sig"})
-	}
-	return jose.JSONWebKeySet{Keys: keys}
+func (k signingKey) toJWKS() jose.JSONWebKeySet {
+	return jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &k.private.PublicKey, KeyID: k.kid, Algorithm: string(jose.ES256), Use: "sig"}}}
 }
 
 type mintRequest struct {
@@ -124,8 +121,8 @@ type mintRequest struct {
 
 func (k signingKey) signToken(s settings, req mintRequest, now time.Time) (string, error) {
 	signer, err := jose.NewSigner(
-		jose.SigningKey{Algorithm: jose.EdDSA, Key: jose.JSONWebKey{Key: k.private, KeyID: buildKeyID(req.tenantID)}},
-		(&jose.SignerOptions{}).WithType("JWT"),
+		jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: k.private, KeyID: k.kid}},
+		(&jose.SignerOptions{}).WithType(accessTokenType),
 	)
 	if err != nil {
 		return "", err
@@ -160,9 +157,6 @@ func mint(s settings, args []string, out io.Writer) error {
 	if *tid == "" {
 		return errors.New("mint: --tid is required")
 	}
-	if !slices.Contains(s.tenants, *tid) {
-		fmt.Fprintf(os.Stderr, "dev-issuer: %s is not in DEV_ISSUER_TENANTS, so the served JWKS has no key for this token\n", *tid)
-	}
 	token, err := deriveKey(s.seed).signToken(s, mintRequest{tenantID: *tid, scopes: scopes, subject: *subject, clientID: *clientID, ttl: *ttl}, time.Now())
 	if err != nil {
 		return err
@@ -183,7 +177,7 @@ func (l *scopeList) Set(v string) error {
 func newHandler(s settings, key signingKey) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+jwksPath, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, key.toJWKS(s.tenants))
+		writeJSON(w, key.toJWKS())
 	})
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{
@@ -191,7 +185,7 @@ func newHandler(s settings, key signingKey) http.Handler {
 			"jwks_uri":                              s.issuer + jwksPath,
 			"token_endpoint":                        s.issuer + tokenPath,
 			"grant_types_supported":                 []string{"client_credentials"},
-			"id_token_signing_alg_values_supported": []string{string(jose.EdDSA)},
+			"id_token_signing_alg_values_supported": []string{string(jose.ES256)},
 		})
 	})
 	mux.HandleFunc("POST "+tokenPath, func(w http.ResponseWriter, r *http.Request) {
@@ -263,7 +257,7 @@ func serve(s settings) error {
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()
-	logger.Warn("dev issuer serving tokens signed with a public seed, never use outside local dev", "addr", s.addr, "issuer", s.issuer, "tenants", s.tenants)
+	logger.Warn("dev issuer serving tokens signed with a public seed, never use outside local dev", "addr", s.addr, "issuer", s.issuer)
 	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

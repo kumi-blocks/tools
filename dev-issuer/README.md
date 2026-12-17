@@ -1,6 +1,6 @@
 # dev-issuer
 
-Emissor de tokens **só para o compose local**. O ambiente de dev confia só no Kagi (ADR-0021); lá os tokens vêm de `make kagi-token`. Assina JWT EdDSA com uma chave derivada de uma semente pública (`DEV_ISSUER_SEED`), então qualquer um que leia este repositório consegue emitir tokens aceitos por ele. Nunca aponte um ambiente que não seja local para este JWKS.
+Emissor de tokens **só para o compose local**. O ambiente de dev confia só no Kagi (ADR-0021); lá os tokens vêm de `make kagi-token`. Assina access tokens ES256 (`typ: at+jwt`, `kid` opaco, uma chave para todo tenant, como o emissor real) com uma chave derivada de uma semente pública (`DEV_ISSUER_SEED`), então qualquer um que leia este repositório consegue emitir tokens aceitos por ele. Nunca aponte um ambiente que não seja local para este JWKS.
 
 | Comando | O que faz |
 |---|---|
@@ -15,9 +15,8 @@ Emissor de tokens **só para o compose local**. O ambiente de dev confia só no 
 | `DEV_ISSUER_AUDIENCE` | `kura` (claim `aud`) |
 | `DEV_ISSUER_ADDR` | `:8085` |
 | `DEV_ISSUER_PLATFORM_TENANT` | `01990000-0000-7000-8000-000000000001` (`tid` dos tokens de `/oauth2/token`) |
-| `DEV_ISSUER_TENANTS` | `01990000-0000-7000-8000-00000000000a,01990000-0000-7000-8000-00000000000b` (tenants com chave no JWKS, além da plataforma) |
 
-O `kid` de cada token é `<tid>-v1`, o formato do Kagi, e a `kumi-auth` recusa um token cujo `kid` não seja do próprio `tid` (ADR-0013). O JWKS publica a mesma chave com um `kid` por tenant de `DEV_ISSUER_TENANTS` e do tenant da plataforma. Para usar um tenant novo, acrescente-o a `DEV_ISSUER_TENANTS`. Sem isso, o `mint` avisa no stderr e o token é recusado.
+O JWKS publica uma chave só, com `kid` opaco (`dev-issuer-<hash da chave>`), que vale para qualquer `tid`.
 
 O `mint` roda fora do container com a mesma semente, por isso `make token` na raiz emite tokens que o compose aceita sem chamar o serviço:
 
