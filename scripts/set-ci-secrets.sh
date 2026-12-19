@@ -10,12 +10,6 @@ ALL=("${SERVICES[@]}" "${LIBS[@]}" "${PLATFORM[@]}")
 GITOPS_WRITERS=("${SERVICES[@]}" kumi-tools)
 PACKAGE_READERS=(kumi-auth kumi-core kumi-events kumi-runtime kumi-store kumi-tenancy kumi-testkit platform-kagi kumi-tools)
 
-login=$(gh api user -q .login)
-if [ "$login" != l-furquim ]; then
-  echo "gh is logged in as $login; run as l-furquim" >&2
-  exit 1
-fi
-
 set_value() {
   local repo=$1 name=$2 value=$3
   if [ -n "${DRY_RUN:-}" ]; then
