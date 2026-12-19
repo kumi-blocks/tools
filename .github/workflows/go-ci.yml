@@ -28,6 +28,25 @@ on:
         description: write a Go coverage profile from the test target and upload it
         type: boolean
         default: true
+      targets:
+        description: make targets run in one call instead of lint-target and test-target, e.g. "build lint test"
+        type: string
+        default: ""
+      run-on-push:
+        description: run the check job on push events too
+        type: boolean
+        default: false
+      products:
+        description: space-separated kumi-blocks repositories cloned at develop into PRODUCTS_DIR
+        type: string
+        default: ""
+      bun-version:
+        description: set up bun and cache its install cache and the web node_modules
+        type: string
+        default: ""
+      web-dir:
+        type: string
+        default: web
 
 permissions:
   contents: read
@@ -40,7 +59,7 @@ env:
 
 jobs:
   check:
-    if: github.event_name != 'push' && (inputs.lint-target != '' || inputs.test-target != '')
+    if: (github.event_name != 'push' || inputs.run-on-push) && (inputs.targets != '' || inputs.lint-target != '' || inputs.test-target != '')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -67,34 +86,83 @@ jobs:
         name: Cache kumi tools
         uses: actions/cache@v6
         with:
-          path: ~/.cache/kumi
+          path: |
+            ~/.cache/kumi
+            bin/squawk-*
           key: kumi-cache-${{ github.job }}-${{ runner.os }}-${{ hashFiles('**/Makefile') }}
           restore-keys: kumi-cache-${{ github.job }}-${{ runner.os }}-
       - name: Cache golangci-lint
-        if: inputs.lint-target != ''
+        if: inputs.targets != '' || inputs.lint-target != ''
         uses: actions/cache@v6
         with:
           path: ~/.cache/golangci-lint
           key: golangci-lint-${{ env.GOLANGCI_LINT_VERSION }}-${{ runner.os }}-${{ hashFiles('**/go.sum', '**/.golangci.yml', '**/.golangci.yaml') }}
           restore-keys: golangci-lint-${{ env.GOLANGCI_LINT_VERSION }}-${{ runner.os }}-
-      - name: Install golangci-lint
-        if: inputs.lint-target != ''
-        uses: golangci/golangci-lint-action@v9
+      - name: Cache golangci-lint binary
+        if: inputs.targets != '' || inputs.lint-target != ''
+        uses: actions/cache@v6
         with:
-          version: ${{ env.GOLANGCI_LINT_VERSION }}
-          install-only: true
+          path: ~/.local/golangci-lint/${{ env.GOLANGCI_LINT_VERSION }}
+          key: golangci-lint-bin-${{ env.GOLANGCI_LINT_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+      - name: Install golangci-lint
+        if: inputs.targets != '' || inputs.lint-target != ''
+        run: |
+          dir="$HOME/.local/golangci-lint/$GOLANGCI_LINT_VERSION"
+          if [ ! -x "$dir/golangci-lint" ]; then
+            v="${GOLANGCI_LINT_VERSION#v}"
+            asset="golangci-lint-${v}-linux-amd64.tar.gz"
+            base="https://github.com/golangci/golangci-lint/releases/download/${GOLANGCI_LINT_VERSION}"
+            tmp="$(mktemp -d)"
+            curl -fsSL -o "$tmp/$asset" "$base/$asset"
+            curl -fsSL -o "$tmp/checksums.txt" "$base/golangci-lint-${v}-checksums.txt"
+            (cd "$tmp" && grep " ${asset}\$" checksums.txt | sha256sum -c -)
+            mkdir -p "$dir"
+            tar -xzf "$tmp/$asset" -C "$dir" --strip-components=1 "golangci-lint-${v}-linux-amd64/golangci-lint"
+          fi
+          echo "$dir" >> "$GITHUB_PATH"
+          "$dir/golangci-lint" version
       - name: Install buf
         if: inputs.setup-buf
         uses: bufbuild/buf-action@v1
         with:
           version: ${{ env.BUF_VERSION }}
           setup_only: true
+      - name: Check out the products at develop
+        if: inputs.products != ''
+        env:
+          PRODUCTS: ${{ inputs.products }}
+        run: |
+          echo "PRODUCTS_DIR=$RUNNER_TEMP/products" >> "$GITHUB_ENV"
+          for repo in $PRODUCTS; do
+            git clone --quiet --depth 1 --branch develop "https://github.com/kumi-blocks/${repo}.git" "$RUNNER_TEMP/products/${repo}"
+          done
+      - name: Set up bun
+        if: inputs.bun-version != ''
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ inputs.bun-version }}
+      - name: Cache bun install cache and node_modules
+        if: inputs.bun-version != ''
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.bun/install/cache
+            ${{ inputs.web-dir }}/node_modules
+          key: bun-${{ runner.os }}-${{ hashFiles(format('{0}/bun.lock', inputs.web-dir)) }}
+          restore-keys: bun-${{ runner.os }}-
+      - name: make ${{ inputs.targets }}
+        if: inputs.targets != ''
+        env:
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          read -ra targets <<< "$TARGETS"
+          make "${targets[@]}"
       - name: make ${{ inputs.lint-target }}
-        if: inputs.lint-target != ''
+        if: inputs.targets == '' && inputs.lint-target != ''
         run: make ${{ inputs.lint-target }}
       - name: make ${{ inputs.test-target }}
         id: test
-        if: inputs.test-target != ''
+        if: inputs.targets == '' && inputs.test-target != ''
         env:
           COVERAGE: ${{ inputs.coverage && format('{0}/coverage/unit.out', runner.temp) || '' }}
         run: |
