@@ -71,11 +71,10 @@ on:
         type: string
         default: develop
     secrets:
-      KUMI_DOCS_APP_ID:
+      KUMI_APP_ID:
+        description: the org GitHub App; the token is scoped to docs-repository
         required: false
-      KUMI_DOCS_APP_PRIVATE_KEY:
-        required: false
-      KUMI_PACKAGES_TOKEN:
+      KUMI_APP_PRIVATE_KEY:
         required: false
     outputs:
       pull-request:
@@ -94,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      KUMI_MAVEN_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN || github.token }}
+      KUMI_MAVEN_TOKEN: ${{ github.token }}
     outputs:
       docs-owner: ${{ steps.inputs.outputs.docs-owner }}
       docs-name: ${{ steps.inputs.outputs.docs-name }}
@@ -236,20 +235,20 @@ jobs:
       group: openapi-publish-${{ inputs.docs-repository }}-${{ inputs.service }}
       cancel-in-progress: false
     env:
-      KUMI_DOCS_APP_ID: ${{ secrets.KUMI_DOCS_APP_ID }}
+      KUMI_APP_ID: ${{ secrets.KUMI_APP_ID }}
     outputs:
       pull-request: ${{ steps.pr.outputs.url }}
     steps:
-      - name: Require the docs App
-        if: env.KUMI_DOCS_APP_ID == ''
+      - name: Require the App
+        if: env.KUMI_APP_ID == ''
         run: |
-          echo "::error::set KUMI_DOCS_APP_ID and KUMI_DOCS_APP_PRIVATE_KEY: the docs App, installed on ${{ inputs.docs-repository }} with contents and pull requests write"
+          echo "::error::pass KUMI_APP_ID and KUMI_APP_PRIVATE_KEY: the org App, installed on ${{ inputs.docs-repository }} with contents and pull requests write"
           exit 1
       - id: docs-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.KUMI_DOCS_APP_ID }}
-          private-key: ${{ secrets.KUMI_DOCS_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.KUMI_APP_ID }}
+          private-key: ${{ secrets.KUMI_APP_PRIVATE_KEY }}
           owner: ${{ needs.check.outputs.docs-owner }}
           repositories: ${{ needs.check.outputs.docs-name }}
           permission-contents: write

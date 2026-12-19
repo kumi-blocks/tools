@@ -47,7 +47,6 @@ Os workflows de `.github/workflows` são chamados pelo `ci.yml` de cada reposit�
 | Workflow | O que faz |
 |---|---|
 | `go-ci.yml` | job `check` (lint e testes de unidade no mesmo runner, com cache de módulos, build e golangci-lint) e `integration` (alvos com Docker, em matriz) |
-| `java-ci.yml` | build e testes Maven |
 | `helm-ci.yml` | lint e testes dos charts |
 | `cd.yml` | publica os snapshots quando o repositório que chama dispara: a imagem `:<sha>` e `:develop` e, com `go-modules`, a tag `<pasta>/vX.Y.Z-snapshot.N` de cada módulo Go aninhado; a gravação no `kumi-gitops` e a espera do Argo CD são opcionais |
 | `openapi-publish.yml` | exporta o OpenAPI que o binário serve; confere drift contra o contrato, vacuum e oasdiff contra a versão publicada em `kumi-blocks/kumi-api-docs`. No PR só confere; no push na `develop`, quando o contrato mudou, abre ou atualiza o PR `openapi/<serviço>` no repositório de docs (ADR 10 e 38; exemplos em `examples/`) |
@@ -109,24 +108,7 @@ Cada repositório chama o template com um `release.yml` curto. O do próprio `ku
 
 ### Secrets do GitHub Actions
 
-No plano Free, secret da org não chega a repositório privado, então cada repo tem os seus. O `scripts/set-ci-secrets.sh` grava todos de uma vez:
-
-- **Como roda:** com o `gh` logado na conta que o script confere no início.
-- **De onde lê:** só de variáveis de ambiente. O ID do App vai como texto, e a chave, como caminho do `.pem`.
-- **O que grava:** só os grupos cujas variáveis estão definidas, e nada vai para disco. `DRY_RUN=1` mostra o que faria.
-
-| Variáveis | Secrets | Repos |
-|---|---|---|
-| `KUMI_CI_APP_ID`, `KUMI_CI_APP_KEY_FILE` | `KUMI_CI_APP_ID`, `KUMI_CI_APP_PRIVATE_KEY` | todos menos o `kumi-gitops` |
-| `KUMI_RELEASE_APP_ID`, `KUMI_RELEASE_APP_KEY_FILE` | `KUMI_RELEASE_APP_ID`, `KUMI_RELEASE_APP_PRIVATE_KEY` | todos menos o `kumi-gitops` |
-| `KUMI_GITOPS_APP_ID`, `KUMI_GITOPS_APP_KEY_FILE` | `KUMI_GITOPS_APP_ID`, `KUMI_GITOPS_APP_PRIVATE_KEY` | serviços e `kumi-tools` |
-| `KUMI_PACKAGES_TOKEN` | `KUMI_PACKAGES_TOKEN` | repos Java que leem pacotes de outros repos |
-
-```bash
-KUMI_RELEASE_APP_ID=<id> KUMI_RELEASE_APP_KEY_FILE=<caminho do .pem> scripts/set-ci-secrets.sh
-```
-
-Repo novo entra nas listas do topo do script. Os segredos dos ambientes não passam por aqui: o `kumi-secrets` os gera no cluster (ADR 35).
+Os workflows usam um único GitHub App da org, pelos secrets de organização `KUMI_APP_ID` e `KUMI_APP_PRIVATE_KEY`. Cada job gera um token restrito aos repositórios em que escreve: o `kumi-gitops` na promoção, o `kumi-api-docs` no OpenAPI e o próprio repo no back-merge do hotfix. O resto usa o `GITHUB_TOKEN`. Os segredos dos ambientes não passam por aqui: o `kumi-secrets` os gera no cluster (ADR 35).
 
 ## ADRs
 

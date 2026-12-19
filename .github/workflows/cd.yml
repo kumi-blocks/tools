@@ -45,10 +45,10 @@ on:
         type: number
         default: 5
     secrets:
-      KUMI_GITOPS_APP_ID:
-        description: GitHub App with Contents write installed only on kumi-gitops, used only with gitops-file
+      KUMI_APP_ID:
+        description: the org GitHub App, used only with gitops-file; the token is scoped to kumi-gitops
         required: false
-      KUMI_GITOPS_APP_PRIVATE_KEY:
+      KUMI_APP_PRIVATE_KEY:
         required: false
     outputs:
       tag:
@@ -207,15 +207,15 @@ jobs:
       tag: ${{ steps.commit.outputs.tag }}
       revision: ${{ steps.commit.outputs.revision }}
     steps:
-      - name: Check the kumi-gitops App secrets
+      - name: Check the App secrets
         env:
-          APP_ID: ${{ secrets.KUMI_GITOPS_APP_ID }}
-        run: test -n "$APP_ID" || { echo "::error::set KUMI_GITOPS_APP_ID and KUMI_GITOPS_APP_PRIVATE_KEY in this repository"; exit 1; }
+          APP_ID: ${{ secrets.KUMI_APP_ID }}
+        run: test -n "$APP_ID" || { echo "::error::pass KUMI_APP_ID and KUMI_APP_PRIVATE_KEY (the org secrets) to this workflow"; exit 1; }
       - id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.KUMI_GITOPS_APP_ID }}
-          private-key: ${{ secrets.KUMI_GITOPS_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.KUMI_APP_ID }}
+          private-key: ${{ secrets.KUMI_APP_PRIVATE_KEY }}
           owner: kumi-blocks
           repositories: kumi-gitops
           permission-contents: write

@@ -68,19 +68,10 @@ on:
         type: boolean
         default: false
     secrets:
-      KUMI_CI_APP_ID:
+      KUMI_APP_ID:
+        description: the org GitHub App, for the hotfix back-merge (scoped to this repository) and the gitops promotion (scoped to kumi-gitops)
         required: false
-      KUMI_CI_APP_PRIVATE_KEY:
-        required: false
-      KUMI_RELEASE_APP_ID:
-        required: false
-      KUMI_RELEASE_APP_PRIVATE_KEY:
-        required: false
-      KUMI_GITOPS_APP_ID:
-        required: false
-      KUMI_GITOPS_APP_PRIVATE_KEY:
-        required: false
-      KUMI_PACKAGES_TOKEN:
+      KUMI_APP_PRIVATE_KEY:
         required: false
 
 permissions:
@@ -96,26 +87,7 @@ jobs:
     if: github.event_name == 'pull_request' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
     steps:
-      - &app-token
-        id: app-token
-        if: env.KUMI_CI_APP_ID != ''
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ secrets.KUMI_CI_APP_ID }}
-          private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
-          owner: kumi-blocks
-          permission-contents: read
-      - &git-auth
-        name: Git auth for kumi-blocks
-        if: steps.app-token.outputs.token != ''
-        env:
-          TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-blocks/"
-          git config --global maintenance.auto false
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -128,7 +100,6 @@ jobs:
         with:
           repository: kumi-blocks/tools
           ref: ${{ inputs.tools-ref }}
-          token: ${{ steps.app-token.outputs.token }}
           path: .kumi-release-tools
           sparse-checkout: scripts/release
           persist-credentials: false
@@ -207,12 +178,10 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       missing: ${{ steps.images.outputs.missing }}
     env:
-      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
-      KUMI_RELEASE_APP_ID: ${{ secrets.KUMI_RELEASE_APP_ID }}
+      KUMI_APP_ID: ${{ secrets.KUMI_APP_ID }}
       MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - *app-token
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
@@ -332,11 +301,12 @@ jobs:
           if git rev-parse --verify --quiet "refs/tags/v${PREVIOUS}" >/dev/null; then args+=(--notes-start-tag "v${PREVIOUS}"); fi
           gh release create "v${VERSION}" --verify-tag --title "${VERSION}" --generate-notes --notes "$notes" "${args[@]}"
       - id: release-token
-        if: startsWith(github.head_ref, 'hotfix/') && env.KUMI_RELEASE_APP_ID != ''
+        if: startsWith(github.head_ref, 'hotfix/') && env.KUMI_APP_ID != ''
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.KUMI_RELEASE_APP_ID }}
-          private-key: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.KUMI_APP_ID }}
+          private-key: ${{ secrets.KUMI_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
       - name: Back-merge the hotfix into develop
@@ -347,7 +317,7 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "::error::set KUMI_RELEASE_APP_ID and KUMI_RELEASE_APP_PRIVATE_KEY to open the back-merge PR main -> develop"
+            echo "::error::pass KUMI_APP_ID and KUMI_APP_PRIVATE_KEY (the org secrets) to open the back-merge PR main -> develop"
             exit 1
           fi
           gh pr create --base develop --head main --title "Back-merge ${VERSION}" \
@@ -366,18 +336,9 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.release.outputs.missing) }}
     env:
-      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
-      KUMI_MAVEN_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN || github.token }}
+      KUMI_MAVEN_TOKEN: ${{ github.token }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - *app-token
-      - name: Git auth for kumi-blocks
-        if: steps.app-token.outputs.token != '' && inputs.prebuild-target != ''
-        env:
-          TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-blocks/"
-          git config --global maintenance.auto false
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -448,7 +409,6 @@ jobs:
     env:
       VERSION: ${{ needs.release.outputs.version }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
     steps:
       - name: Tag the images ${{ needs.release.outputs.version }}
         env:
@@ -460,17 +420,17 @@ jobs:
             docker buildx imagetools create -t "$REGISTRY/$name:$VERSION" "$REGISTRY/$name:$HEAD_SHA"
             echo "- \`$REGISTRY/$name:$VERSION\` = \`$HEAD_SHA\`" >>"$GITHUB_STEP_SUMMARY"
           done
-      - name: Check the kumi-gitops App secrets
+      - name: Check the App secrets
         if: inputs.gitops-file != ''
         env:
-          APP_ID: ${{ secrets.KUMI_GITOPS_APP_ID }}
-        run: test -n "$APP_ID" || { echo "::error::set KUMI_GITOPS_APP_ID and KUMI_GITOPS_APP_PRIVATE_KEY in this repository"; exit 1; }
+          APP_ID: ${{ secrets.KUMI_APP_ID }}
+        run: test -n "$APP_ID" || { echo "::error::pass KUMI_APP_ID and KUMI_APP_PRIVATE_KEY (the org secrets) to this workflow"; exit 1; }
       - id: gitops-token
         if: inputs.gitops-file != ''
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.KUMI_GITOPS_APP_ID }}
-          private-key: ${{ secrets.KUMI_GITOPS_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.KUMI_APP_ID }}
+          private-key: ${{ secrets.KUMI_APP_PRIVATE_KEY }}
           owner: kumi-blocks
           repositories: kumi-gitops
           permission-contents: write
@@ -481,14 +441,12 @@ jobs:
           ref: develop
           token: ${{ steps.gitops-token.outputs.token }}
           path: kumi-gitops
-      - *app-token
       - if: inputs.gitops-file != ''
         name: Release scripts from kumi-tools@${{ inputs.tools-ref }}
         uses: actions/checkout@v7
         with:
           repository: kumi-blocks/tools
           ref: ${{ github.repository == 'kumi-blocks/tools' && github.event.pull_request.merge_commit_sha || inputs.tools-ref }}
-          token: ${{ steps.app-token.outputs.token || github.token }}
           path: .kumi-release-tools
           sparse-checkout: scripts/release
           persist-credentials: false
@@ -518,13 +476,10 @@ jobs:
       contents: read
       packages: write
     env:
-      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
-      KUMI_MAVEN_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN || github.token }}
+      KUMI_MAVEN_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.release.outputs.version }}
     steps:
-      - *app-token
-      - *git-auth
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}

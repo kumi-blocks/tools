@@ -18,7 +18,8 @@
 - `dev-issuer` signs with a key derived from a public seed. Anyone can mint tokens it accepts. Never point an environment at its JWKS.
 - `kumi-license` never reads the signing key from a plain file, a flag or an env var. It takes the key on stdin (`-key-stdin`) or from the `kumi-keys` port.
 - `*.pem`, `*.key`, `*.jwt` and the built binaries are gitignored. Keep it that way.
-- `scripts/set-ci-secrets.sh` reads secrets only from env vars and key file paths, and writes nothing to disk. Run it with `DRY_RUN=1` first.
+- CI uses one org GitHub App through the org secrets `KUMI_APP_ID` and `KUMI_APP_PRIVATE_KEY`. Each job mints a token scoped with `repositories:` to the repos it writes to; keep it that way. Everything else uses `github.token`: every repo is public.
+- `scripts/set-ci-secrets.sh` writes those two org secrets (`--visibility all`) from `KUMI_APP_ID` and `KUMI_APP_KEY_FILE`, and writes nothing to disk. Run it with `DRY_RUN=1` first.
 
 # Boundaries
 
