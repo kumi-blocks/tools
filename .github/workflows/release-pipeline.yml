@@ -62,7 +62,7 @@ on:
       tools-ref:
         description: kumi-tools ref the release scripts come from
         type: string
-        default: main
+        default: develop
       go-modules:
         description: tag every nested go.mod with <dir>/vX.Y.Z on a stamp of the merge commit and warm the Go proxy
         type: boolean
