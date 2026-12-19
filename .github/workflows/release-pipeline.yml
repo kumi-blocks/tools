@@ -37,10 +37,6 @@ on:
       setup-buf:
         type: boolean
         default: false
-      docs-block:
-        description: block in kumi-api-docs manifest.yaml; the release opens the contract PR there
-        type: string
-        default: ""
       gitops-file:
         description: file in kumi-gitops that records the released image, e.g. environments/release/core-kura/image.yaml
         type: string
@@ -115,7 +111,7 @@ jobs:
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-labs/"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-blocks/"
           git config --global maintenance.auto false
       - uses: actions/checkout@v7
         with:
@@ -146,7 +142,7 @@ jobs:
             VERSION_FLOOR=$(for c in "$CHARTS_DIR"/*/Chart.yaml; do yq -r .version "$c"; done | tr '\n' ' ')
           fi
           COMPONENT_PREFIXES="$COMPONENT_PREFIXES" VERSION_FLOOR="${VERSION_FLOOR:-}" "$SCRIPTS/version.sh"
-      - name: Released kumi-labs dependencies
+      - name: Released kumi-blocks dependencies
         run: '"$SCRIPTS/gomod.sh"'
       - if: inputs.api-breaking
         uses: actions/setup-go@v7
@@ -181,7 +177,6 @@ jobs:
           IMAGES: ${{ inputs.images }}
           MAVEN: ${{ inputs.maven-dirs }}
           CHARTS: ${{ inputs.charts-dir }}
-          BLOCK: ${{ inputs.docs-block }}
           GITOPS: ${{ inputs.gitops-file }}
         run: |
           {
@@ -196,7 +191,6 @@ jobs:
             for d in $MAVEN; do echo "- Maven \`${d}\` at ${VERSION}"; done
             [ -z "$CHARTS" ] || echo "- charts in \`${CHARTS}\` changed since \`v${PREVIOUS}\`, at ${VERSION}"
             [ -z "$GITOPS" ] || echo "- kumi-gitops \`${GITOPS}\` = ${VERSION}"
-            [ -z "$BLOCK" ] || echo "- kumi-api-docs PR: block \`${BLOCK}\` ${VERSION}"
           } >>"$GITHUB_STEP_SUMMARY"
 
   release:
@@ -358,7 +352,7 @@ jobs:
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-labs/"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-blocks/"
           git config --global maintenance.auto false
       - uses: actions/checkout@v7
         with:
@@ -448,7 +442,7 @@ jobs:
       - if: inputs.gitops-file != ''
         uses: actions/checkout@v7
         with:
-          repository: kumi-labs/kumi-gitops
+          repository: kumi-blocks/kumi-gitops
           ref: develop
           token: ${{ steps.gitops-token.outputs.token }}
           path: kumi-gitops
@@ -540,80 +534,6 @@ jobs:
           export MAVEN_ARGS="-ntp -s $settings -DskipTests -Djacoco.skip=true -DaltDeploymentRepository=github-kumi-deploy::https://maven.pkg.github.com/${GITHUB_REPOSITORY}"
           make "$TARGET"
           for dir in $DIRS; do echo "- Maven \`$dir\` $VERSION" >>"$GITHUB_STEP_SUMMARY"; done
-
-  docs:
-    needs: release
-    if: inputs.docs-block != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      KUMI_RELEASE_APP_ID: ${{ secrets.KUMI_RELEASE_APP_ID }}
-      VERSION: ${{ needs.release.outputs.version }}
-      BLOCK: ${{ inputs.docs-block }}
-    steps:
-      - name: Check the release App secrets
-        run: test -n "$KUMI_RELEASE_APP_ID" || { echo "::error::set KUMI_RELEASE_APP_ID and KUMI_RELEASE_APP_PRIVATE_KEY in this repository"; exit 1; }
-      - id: release-token
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ secrets.KUMI_RELEASE_APP_ID }}
-          private-key: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}
-          owner: kumi-blocks
-      - name: Git auth for kumi-blocks
-        env:
-          TOKEN: ${{ steps.release-token.outputs.token }}
-        run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-labs/"
-          git config --global maintenance.auto false
-      - uses: actions/checkout@v7
-        with:
-          repository: kumi-labs/kumi-api-docs
-          ref: develop
-          token: ${{ steps.release-token.outputs.token }}
-          path: kumi-api-docs
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: kumi-api-docs/go.mod
-          cache: false
-      - name: Restore kumi tools
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/kumi
-          key: kumi-cache-docs-${{ runner.os }}
-          restore-keys: kumi-cache-
-      - name: Bump ${{ inputs.docs-block }} to ${{ needs.release.outputs.version }} and open the PR
-        working-directory: kumi-api-docs
-        env:
-          GH_TOKEN: ${{ steps.release-token.outputs.token }}
-          APP_SLUG: ${{ steps.release-token.outputs.app-slug }}
-          SOURCE: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          branch="release/${BLOCK}-${VERSION}"
-          make bump BLOCK="$BLOCK" VERSION="$VERSION"
-          make bundle STRICT=1
-          make docs-generate
-          if git diff --quiet && [ -z "$(git status --porcelain)" ]; then
-            echo "kumi-api-docs already at ${BLOCK} ${VERSION}" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          user_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" -q .id)
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git add -A
-          git commit -qm "docs: ${BLOCK} ${VERSION}" -m "From ${SOURCE} release v${VERSION}." -m "Run: ${RUN_URL}"
-          git push -q --force origin "HEAD:refs/heads/${branch}"
-          if [ -n "$(gh pr list --head "$branch" --state open --json number -q '.[].number')" ]; then
-            echo "PR for ${branch} already open" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          body=$(printf '%s\n\n%s\n\n%s\n' \
-            "Contrato do bloco \`${BLOCK}\` na versão ${VERSION}, da release v${VERSION} do \`${SOURCE}\` (ADR-0028): \`make bump\`, \`make bundle STRICT=1\` e \`make docs-generate\`." \
-            "Com o CI verde, o merge é automático (label \`release-auto\`). Se o \`docs-check\` reprovar (operação nova sem página no \`docs.json\` ou sem guia, rota fora do \`edge-torii\`), complete neste branch: o merge segue quando ficar verde. Para segurar, tire o label." \
-            "Run: ${RUN_URL}")
-          url=$(gh pr create --base develop --head "$branch" --title "docs: ${BLOCK} ${VERSION}" --label release-auto --body "$body")
-          echo "kumi-api-docs: ${url}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   guard:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
