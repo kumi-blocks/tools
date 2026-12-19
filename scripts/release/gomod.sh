@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the kumi-blocks requirements of every go.mod:
-#   never a pseudo-version: release that module first and require its tag;
+#   never a pseudo-version, in a require or a replace: release that module first and require its tag;
 #   MODE=final (the Release PR into main, the default): never a pre-release such as a develop snapshot either;
 #   a replace may point inside this repository (the libs modules find each other so), never outside it (../libs).
 set -euo pipefail
@@ -15,7 +15,8 @@ resolve_path() {
 }
 
 list_kumi_requires() {
-  go mod edit -json "$1" | jq -r '.Require[]? | select(.Path | startswith("github.com/kumi-blocks/")) | "\(.Path) \(.Version)"'
+  go mod edit -json "$1" | jq -r '(.Require[]? | select(.Path | startswith("github.com/kumi-blocks/")) | "\(.Path) \(.Version)"),
+    (.Replace[]? | select(.New.Version != null and (.New.Path | startswith("github.com/kumi-blocks/"))) | "\(.New.Path) \(.New.Version)")'
 }
 
 list_local_replaces() {

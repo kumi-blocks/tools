@@ -9,14 +9,16 @@ PROXY="${PROXY:-https://proxy.golang.org}"
 ATTEMPTS="${ATTEMPTS:-6}"
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
 for module in $MODULES; do
   for attempt in $(seq 1 "$ATTEMPTS"); do
-    if (cd "$tmp" && GOWORK=off GOFLAGS=-mod=mod GOPROXY="$PROXY" GOPRIVATE='' GONOSUMDB='' go list -m "${module}@${VERSION}"); then
+    if (cd "$tmp" && GOWORK=off GOFLAGS=-mod=mod GOMODCACHE="$tmp/mod" GOPROXY="$PROXY" GOPRIVATE='' GONOSUMDB='' GOSUMDB="${GOSUMDB:-sum.golang.org}" \
+      go mod download -json "${module}@${VERSION}" >/dev/null); then
+      echo "${module}@${VERSION}"
       break
     fi
     if [ "$attempt" -eq "$ATTEMPTS" ]; then
-      echo "::error::${PROXY} did not serve ${module}@${VERSION}" >&2
+      echo "::error::${PROXY} did not serve ${module}@${VERSION}, or sum.golang.org did not verify it" >&2
       exit 1
     fi
     sleep $((attempt * 5))

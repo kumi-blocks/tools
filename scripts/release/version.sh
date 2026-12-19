@@ -49,6 +49,11 @@ else
   fail "${version} is not the next version after ${previous}: use $((pmaj + 1)).0.0, ${pmaj}.$((pmin + 1)).0 or ${pmaj}.${pmin}.$((ppat + 1))"
 fi
 
+snapshot=$(git tag --list | grep -E "^(.+/)?v${semver}-snapshot\.[0-9]+$" | sed -E 's/-snapshot\.[0-9]+$//' | latest_of || true)
+if [ -n "$snapshot" ] && [ "$(printf '%s\n%s\n' "$version" "$snapshot" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)" != "$snapshot" ]; then
+  fail "${version} sorts below the published snapshots of ${snapshot}: release ${snapshot} or later"
+fi
+
 case "$HEAD_REF" in
   develop) ;;
   hotfix/*) [ "$level" = patch ] || fail "a hotfix (${HEAD_REF}) releases only the next patch, ${pmaj}.${pmin}.$((ppat + 1))" ;;

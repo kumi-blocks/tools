@@ -25,7 +25,6 @@ if [ -z "$mods" ]; then
   echo "version=" >>"$out"
   exit 0
 fi
-first=$(head -n1 <<<"$mods")
 
 list_requires() {
   go mod edit -json "$1" | jq -r '.Require[]?.Path'
@@ -54,17 +53,29 @@ case "$MODE" in
       IFS=. read -r major minor patch <<<"$previous"
       base="${major}.${minor}.$((patch + 1))"
     fi
-    n=""
-    for tag in $(git tag --list "${first}/v${base}-snapshot.*"); do
-      if [ "$(git rev-parse "refs/tags/${tag}^{commit}^")" = "$head" ]; then
-        n=${tag##*.}
-      fi
-    done
-    if [ -z "$n" ]; then
-      last=$(git tag --list "${first}/v${base}-snapshot.*" | sed -E 's/.*\.//' | sort -n | tail -n1)
-      n=$((${last:-0} + 1))
+    snapshots=$(git tag --list '*-snapshot.*' | while read -r t; do grep -qxF "${t%/v*}" <<<"$mods" && echo "$t"; done || true)
+    parents=$(for t in $snapshots; do git rev-parse "refs/tags/${t}^{commit}^"; done | sort -u)
+    reuse=$(grep -xF "$head" <<<"$parents" || true)
+    if [ -z "$reuse" ]; then
+      for parent in $parents; do
+        if git merge-base --is-ancestor "$head" "$parent"; then
+          echo "a later commit, ${parent:0:12}, already has a snapshot: nothing to tag for ${head:0:12}"
+          echo "version=" >>"$out"
+          exit 0
+        fi
+      done
     fi
-    version="${base}-snapshot.${n}"
+    if [ -n "$reuse" ]; then
+      for t in $snapshots; do
+        if [ "$(git rev-parse "refs/tags/${t}^{commit}^")" = "$head" ]; then
+          version=${t##*/v}
+          break
+        fi
+      done
+    else
+      last=$(grep -F "/v${base}-snapshot." <<<"$snapshots" | sed -E 's/.*\.//' | sort -n | tail -n1 || true)
+      version="${base}-snapshot.$((${last:-0} + 1))"
+    fi
     ;;
   *) fail "MODE is snapshot or final, got ${MODE}" ;;
 esac

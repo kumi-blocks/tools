@@ -73,6 +73,10 @@ check "major after v1.2.3" ok version "Release 2.0.0" develop
 repo
 expect_output "floor without tags" "previous=0.1.2" env VERSION_FLOOR="0.1.0 0.1.2 0.1.1" TITLE="Release 0.2.0" HEAD_REF=develop "$here/version.sh"
 expect_output "no tags and no floor" "previous=0.0.0" version "Release 0.1.0" develop
+git tag core/go/v0.1.0-snapshot.3
+check "a release below the published snapshots fails" "sorts below the published snapshots" version "Release 0.0.1" develop
+expect_output "the release of the snapshots' version passes" "previous=0.0.0" version "Release 0.1.0" develop
+git tag -d core/go/v0.1.0-snapshot.3 >/dev/null
 
 repo
 git commit -q --allow-empty -m two
@@ -107,6 +111,12 @@ printf 'module github.com/kumi-blocks/x/a\n\nrequire github.com/kumi-blocks/libs
 git add a && git commit -q -m snapshot
 check "a snapshot fails a release" "not snapshots" "$here/gomod.sh"
 check "a snapshot passes on develop" ok env MODE=develop "$here/gomod.sh"
+printf 'module github.com/kumi-blocks/x/a\n\nrequire github.com/kumi-blocks/libs/kumi-core/go v0.1.0\n\nreplace github.com/kumi-blocks/libs/kumi-core/go v0.1.0 => github.com/kumi-blocks/libs/kumi-core/go v0.1.0-snapshot.1\n' >a/go.mod
+git add a && git commit -q -m replace-version
+check "a replace to a snapshot fails a release" "not snapshots" "$here/gomod.sh"
+printf 'module github.com/kumi-blocks/x/a\n\nrequire github.com/kumi-blocks/libs/kumi-core/go v0.1.0\n\nreplace github.com/kumi-blocks/libs/kumi-core/go => github.com/kumi-blocks/libs/kumi-core/go v0.1.1-0.20261215120000-abcdef123456\n' >a/go.mod
+git add a && git commit -q -m replace-pseudo
+check "a replace to a pseudo-version fails" "release that module first" "$here/gomod.sh"
 
 if command -v go >/dev/null && command -v jq >/dev/null; then
   repo
@@ -127,6 +137,17 @@ if command -v go >/dev/null && command -v jq >/dev/null; then
   git tag v0.1.0
   git commit -q --allow-empty -m after && git push -q origin develop
   expect_output "after a final the snapshots move to the next patch" "version=v0.1.1-snapshot.1" env MODE=snapshot "$here/gomods.sh"
+  git checkout -q HEAD~2
+  expect_output "a re-run of an old commit after a final reuses its snapshot" "0 new tags at v0.1.0-snapshot.1" env MODE=snapshot "$here/gomods.sh"
+  git checkout -q develop
+  git commit -q --allow-empty -m c1 && git commit -q --allow-empty -m c2 && git push -q origin develop
+  expect_output "the latest commit is the next snapshot" "version=v0.1.1-snapshot.2" env MODE=snapshot "$here/gomods.sh"
+  git checkout -q HEAD~1
+  expect_output "an older commit after a newer snapshot tags nothing" "already has a snapshot" env MODE=snapshot "$here/gomods.sh"
+  git checkout -q develop
+  mkdir -p aaa/go && printf 'module github.com/kumi-blocks/libs/aaa/go\n\ngo 1.21\n' >aaa/go/go.mod
+  git add -A && git commit -q -m aaa && git push -q origin develop
+  expect_output "a new module numbers after the highest snapshot" "version=v0.1.1-snapshot.3" env MODE=snapshot "$here/gomods.sh"
   git commit -q --allow-empty -m unpushed
   check "a snapshot outside develop fails" "only from a commit of develop" env MODE=snapshot "$here/gomods.sh"
 else
