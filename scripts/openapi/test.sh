@@ -90,11 +90,18 @@ check "publish allowed breaking version" ok publish ddddddd "$work/allowed"
 expect "published document is the exported one" cmp -s "$docs/services/exemplo/openapi.yaml" "$work/allowed/openapi.yaml"
 expect "changelog is newest first" test "$(grep -o 'label="[^"]*"' "$docs/services/exemplo/changelog.mdx" | tr '\n' ' ')" = 'label="2026-12-19 · ddddddd" label="2026-12-19 · ccccccc" label="2026-12-19 · aaaaaaa" '
 expect "additive entry has the oasdiff changelog" grep -q "endpoint added" "$docs/services/exemplo/changelog.mdx"
+expect "path parameters are escaped for MDX" grep -q '&#123;account_id&#125;' "$docs/services/exemplo/changelog.mdx"
+expect "no raw brace in the changelog" test -z "$(grep -n '[{}]' "$docs/services/exemplo/changelog.mdx")"
 expect "breaking version is marked" grep -q "quebra compatibilidade" "$docs/services/exemplo/changelog.mdx"
 expect "service.yaml has the contract version" test "$(yq -r .version "$docs/services/exemplo/service.yaml")" = "$(yq -r .info.version "$v1")"
 expect "service.yaml has the last source" test "$(yq -r .source "$docs/services/exemplo/service.yaml")" = kumi-blocks/exemplo@ddddddd
-says "title change rewrites service.yaml only" "title or route prefix changed" publish eeeeeee "$work/allowed" exemplo "Outro título"
-expect "title change adds no entry" test "$(entries)" = 3
+yq '.info.description += " Mais texto."' "$work/allowed/openapi.yaml" >"$work/described.yaml"
+check "description-only change passes" ok run_check "$work/described" "cat $work/described.yaml" "" "$work/allowed/openapi.yaml"
+expect "description-only change has no oasdiff changelog" test ! -s "$work/described/changelog.md"
+check "publish description-only change" ok publish 9999999 "$work/described"
+expect "description-only entry says so" grep -q "Só a descrição do contrato mudou" "$docs/services/exemplo/changelog.mdx"
+says "title change rewrites service.yaml only" "title or route prefix changed" publish eeeeeee "$work/described" exemplo "Outro título"
+expect "title change adds no entry" test "$(entries)" = 4
 expect "title change is in service.yaml" test "$(yq -r .title "$docs/services/exemplo/service.yaml")" = "Outro título"
 check "host-rooted prefix passes" ok publish fffffff "$work/first" raiz Raiz /
 expect "host-rooted prefix is kept" test "$(yq -r .route_prefix "$docs/services/raiz/service.yaml")" = /

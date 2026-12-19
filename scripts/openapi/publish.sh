@@ -76,7 +76,8 @@ trap 'rm -f "$entry"' EXIT
   if [ "$first" = true ]; then
     echo "Primeira versão publicada."
   elif [ -s "${OUT_DIR}/changelog.md" ]; then
-    sed -e '/^#* *API Changelog/d' -e '/^#* *API Changes/d' "${OUT_DIR}/changelog.md" | cat -s
+    sed -e '/^#* *API Changelog/d' -e '/^#* *API Changes/d' -e 's/&/\&amp;/g' -e 's/{/\&#123;/g' -e 's/}/\&#125;/g' -e 's/</\&lt;/g' \
+      "${OUT_DIR}/changelog.md" | cat -s
   else
     echo "Só a descrição do contrato mudou: nenhuma rota, campo ou resposta."
   fi

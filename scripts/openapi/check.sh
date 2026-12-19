@@ -83,7 +83,9 @@ if [ -n "$OPENAPI_PREVIOUS" ] && [ -s "$OPENAPI_PREVIOUS" ]; then
     touch "$OUT_DIR/breaking"
     status=1
   fi
-  "$OASDIFF" changelog "$OPENAPI_PREVIOUS" "$spec" -f markdown >"$OUT_DIR/changelog.md"
+  if [ "$("$OASDIFF" changelog "$OPENAPI_PREVIOUS" "$spec" -f json | jq 'length')" -gt 0 ]; then
+    "$OASDIFF" changelog "$OPENAPI_PREVIOUS" "$spec" -f markdown >"$OUT_DIR/changelog.md"
+  fi
   if [ -s "$OUT_DIR/changelog.md" ]; then
     { echo; cat "$OUT_DIR/changelog.md"; } >>"$summary"
   else

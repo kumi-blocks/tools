@@ -1,10 +1,12 @@
 name: openapi-publish
 
 # Exports the OpenAPI document a service serves and checks it: drift against the committed contract, lint, and breaking
-# changes against the version published in the docs repository. Pull requests only check. A push to publish-branch (the
-# merge of a pull request into develop) or a manual run on it also publishes: it opens, or updates, the one pull request
-# openapi/<service> in the docs repository with services/<service>/openapi.yaml, service.yaml and the changelog entry,
-# and only when the contract or its metadata changed (ADR 38).
+# changes (on a pull request against the contract of its base branch, on a publish against the version the docs
+# publish). Pull requests only check. A push to publish-branch (the merge of a pull request into develop) or a manual
+# run on it also publishes: it opens, or updates, the one pull request openapi/<service> in the docs repository with
+# services/<service>/openapi.yaml, service.yaml and the changelog entry, only when the contract or its metadata changed,
+# and closes that pull request when the branch serves the published contract again (ADR 38). A run whose commit is no
+# longer the head of publish-branch leaves the publication to the newer run.
 # The caller listens to pull_request and push on develop (see examples/service-go).
 # Scripts: scripts/openapi/check.sh and publish.sh, from kumi-blocks/tools at tools-ref.
 
@@ -138,19 +140,32 @@ jobs:
           sparse-checkout: |
             kumi-apitools
             scripts/openapi
-      - name: Read the published version
+      # A pull request is compared with the contract its base branch serves, so a breaking change already merged and
+      # not yet published does not fail the next pull request. A publish is compared with what the docs publish.
+      - name: Read the previous version
         env:
           GH_TOKEN: ${{ github.token }}
           DOCS_REPOSITORY: ${{ inputs.docs-repository }}
           DOCS_BRANCH: ${{ inputs.docs-branch }}
           SERVICE: ${{ inputs.service }}
+          PUBLISH: ${{ steps.inputs.outputs.publish }}
+          CONTRACT: ${{ inputs.contract }}
+          REPOSITORY: ${{ github.repository }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           mkdir -p "$OUT_DIR"
-          if gh api -H "Accept: application/vnd.github.raw" \
-            "repos/${DOCS_REPOSITORY}/contents/services/${SERVICE}/openapi.yaml?ref=${DOCS_BRANCH}" >"$OUT_DIR/previous.yaml" 2>"$OUT_DIR/previous.err"; then
+          if [ "$PUBLISH" != true ] && [ -n "$CONTRACT" ] && [ -n "$BASE_REF" ]; then
+            url="repos/${REPOSITORY}/contents/${CONTRACT}?ref=${BASE_REF}"
+            where="${REPOSITORY}@${BASE_REF}"
+          else
+            url="repos/${DOCS_REPOSITORY}/contents/services/${SERVICE}/openapi.yaml?ref=${DOCS_BRANCH}"
+            where="${DOCS_REPOSITORY}"
+          fi
+          if gh api -H "Accept: application/vnd.github.raw" "$url" >"$OUT_DIR/previous.yaml" 2>"$OUT_DIR/previous.err"; then
             echo "OPENAPI_PREVIOUS=$OUT_DIR/previous.yaml" >>"$GITHUB_ENV"
+            echo "comparing with the contract in ${where}"
           elif grep -q "404" "$OUT_DIR/previous.err"; then
-            echo "${SERVICE} is not published in ${DOCS_REPOSITORY} yet"
+            echo "${SERVICE} has no contract in ${where} yet"
           else
             cat "$OUT_DIR/previous.err" >&2
             exit 1
@@ -270,6 +285,8 @@ jobs:
         working-directory: .api-docs
         env:
           GH_TOKEN: ${{ steps.docs-token.outputs.token }}
+          SOURCE_TOKEN: ${{ github.token }}
+          PUBLISH_BRANCH: ${{ inputs.publish-branch }}
           SERVICE: ${{ inputs.service }}
           SHA: ${{ github.sha }}
           DOCS_BRANCH: ${{ inputs.docs-branch }}
@@ -277,11 +294,20 @@ jobs:
           SOURCE_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "the docs already have the contract ${SERVICE} serves at ${SHA:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
+          head="$(GH_TOKEN="$SOURCE_TOKEN" gh api "repos/${SOURCE_REPO}/commits/${PUBLISH_BRANCH}" -q .sha)"
+          if [ "$head" != "$SHA" ]; then
+            echo "${PUBLISH_BRANCH} moved to ${head:0:12} after ${SHA:0:12}: the newer run publishes" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           branch="openapi/${SERVICE}"
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "the docs already have the contract ${SERVICE} serves at ${SHA:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
+            if url="$(gh pr view "$branch" --json url,state -q 'select(.state == "OPEN") | .url' 2>/dev/null)" && [ -n "$url" ]; then
+              gh pr close "$url" --delete-branch --comment "A \`${PUBLISH_BRANCH}\` de ${SOURCE_REPO} voltou a servir o contrato publicado (${SHA:0:12}): nada a publicar."
+              echo "closed ${url}: it carried a contract ${SOURCE_REPO} no longer serves" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 0
+          fi
           header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::${header#AUTHORIZATION: basic }"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="$header"
