@@ -1,6 +1,6 @@
 # dev-issuer
 
-Emissor de tokens **só para o compose local**. O ambiente de dev confia só no Kagi (ADR-0021); lá os tokens vêm de `make kagi-token`. Assina access tokens ES256 (`typ: at+jwt`, `kid` opaco, uma chave para todo tenant, como o emissor real) com uma chave derivada de uma semente pública (`DEV_ISSUER_SEED`), então qualquer um que leia este repositório consegue emitir tokens aceitos por ele. Nunca aponte um ambiente que não seja local para este JWKS.
+Emissor de tokens **só para rodar um serviço local**. Um ambiente no cluster confia só no Kagi. Assina access tokens ES256 (`typ: at+jwt`, `kid` opaco, uma chave para todo tenant, como o emissor real) com uma chave derivada de uma semente pública (`DEV_ISSUER_SEED`), então qualquer um que leia este repositório consegue emitir tokens aceitos por ele. Nunca aponte um ambiente que não seja local para este JWKS.
 
 | Comando | O que faz |
 |---|---|
@@ -18,17 +18,13 @@ Emissor de tokens **só para o compose local**. O ambiente de dev confia só no 
 
 O JWKS publica uma chave só, com `kid` opaco (`dev-issuer-<hash da chave>`), que vale para qualquer `tid`.
 
-O `mint` roda fora do container com a mesma semente, por isso `make token` na raiz emite tokens que o compose aceita sem chamar o serviço:
+O `mint` roda fora do processo com a mesma semente, então emite tokens que um `dev-issuer serve` aceita sem ser chamado:
 
 ```sh
-make token TID=01990000-0000-7000-8000-00000000000a SCOPE="kura:transactions:write"
+GOWORK=off go run . mint --tid 01990000-0000-7000-8000-00000000000a --scope "kura:transactions:write"
 ```
 
-`make token` é para o compose. No cluster de dev os blocos só aceitam tokens do Kagi: `make kagi-token` (neste repositório) faz `client_credentials` no Kagi e imprime só o access token. `KAGI_URL` tem como padrão `http://localhost:8110` (o `platform-kagi-auth-api` do compose); para o dev, aponte para a porta 8110 do nó. Os clientes de fixture do bootstrap (`…a.ledger-app`, `…b.ledger-app`) servem para isso.
-
-```sh
-make kagi-token KAGI_URL=http://<host do dev>:8110 CLIENT_ID=01990000-0000-7000-8000-00000000000a.ledger-app CLIENT_SECRET=<segredo> SCOPE="kura:ledgers:read"
-```
+Num cluster, os serviços só aceitam tokens do Kagi. Lá o token vem de um `client_credentials` no Kagi.
 
 ## Token de máquina da plataforma
 

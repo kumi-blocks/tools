@@ -1,6 +1,6 @@
 # kumi-apitools
 
-Ferramentas e regras de contrato que todo repo com API ou catálogo de erros usa (ADR-0009). É versionado: cada repo fixa uma versão e inclui o fragmento de Makefile.
+Ferramentas e regras de contrato que todo repo com API ou catálogo de erros usa (ADR 10). É versionado: cada repo fixa uma versão e inclui o fragmento de Makefile.
 
 ```
 VERSION              versão deste pacote; o api.mk recusa uma cópia diferente do pin
