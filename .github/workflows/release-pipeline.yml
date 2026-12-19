@@ -67,6 +67,10 @@ on:
         description: kumi-tools ref the release scripts come from
         type: string
         default: main
+      go-modules:
+        description: tag every nested go.mod with <dir>/vX.Y.Z on a stamp of the merge commit and warm the Go proxy
+        type: boolean
+        default: false
     secrets:
       KUMI_CI_APP_ID:
         required: false
@@ -88,7 +92,6 @@ permissions:
 
 env:
   REGISTRY: ghcr.io/kumi-blocks
-  GOPRIVATE: github.com/kumi-blocks/*
   GOWORK: "off"
   SCRIPTS: ${{ github.repository == 'kumi-blocks/tools' && 'scripts/release' || '.kumi-release-tools/scripts/release' }}
 
@@ -200,7 +203,7 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
 
   release:
-    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged && github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -249,6 +252,27 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           "$SCRIPTS/tags.sh"
+      - if: inputs.go-modules
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - name: Go module tags
+        id: modules
+        if: inputs.go-modules
+        env:
+          MODE: final
+          VERSION: ${{ steps.version.outputs.version }}
+          PUSH: "1"
+        run: '"$SCRIPTS/gomods.sh"'
+      - name: Warm the Go proxy
+        if: inputs.go-modules && steps.modules.outputs.version != ''
+        env:
+          VERSION: ${{ steps.modules.outputs.version }}
+          MODULES: ${{ steps.modules.outputs.modules }}
+        run: |
+          "$SCRIPTS/proxy-warm.sh"
+          echo "Go modules at \`${VERSION}\`: ${MODULES}" >>"$GITHUB_STEP_SUMMARY"
       - if: inputs.charts-dir != ''
         uses: azure/setup-helm@v5
         with:
@@ -625,6 +649,7 @@ jobs:
       pull-requests: read
     steps:
       - name: main only moves by a merged release PR
+        if: github.event.before != '0000000000000000000000000000000000000000'
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
@@ -643,4 +668,32 @@ jobs:
             gh issue create --title "$title" --body "O push ${SHA} na \`main\` não veio do merge de um PR \`Release X.Y.Z\` (ADR-0028, seção 9). Confira o que entrou e, se foi engano, reverta por PR. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           fi
           echo "::error::main moved without a merged release PR"
+          exit 1
+
+  tag-guard:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: A final tag comes from main, a snapshot from develop
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          commit=$(git rev-parse "refs/tags/${TAG}^{commit}")
+          case "${TAG##*/v}" in
+            *-snapshot.*) branch=develop ;;
+            *-*) echo "pre-release ${TAG} is not a snapshot"; exit 0 ;;
+            *) branch=main ;;
+          esac
+          for c in "$commit" "$(git rev-parse --verify --quiet "${commit}^" || true)"; do
+            if [ -n "$c" ] && git merge-base --is-ancestor "$c" "refs/remotes/origin/${branch}"; then
+              echo "${TAG} is on ${branch}"
+              exit 0
+            fi
+          done
+          echo "::error::${TAG} was pushed by hand outside ${branch}: the pipe tags finals from main and snapshots from develop"
           exit 1

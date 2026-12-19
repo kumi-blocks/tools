@@ -1,35 +1,35 @@
 name: cd
 
+# What a push to develop publishes, after the caller's check passed: snapshots only (finals come from main through
+# release-pipeline.yml). Images get :<sha> and :develop; with go-modules, every nested Go module gets
+# <dir>/vX.Y.Z-snapshot.N (scripts/release/gomods.sh). GITHUB_TOKEN is enough: the caller grants contents: write
+# and packages: write.
 on:
   workflow_call:
     inputs:
       images:
-        description: 'JSON list of images to build, e.g. [{"name":"core-kura","target":"service"}]. Optional keys: context (default "."), target, build-secret (default true)'
+        description: 'JSON list of images, e.g. [{"name":"kura"}]; optional keys context (default ".") and target. Empty means one image named after the repository when it has a root Dockerfile'
         type: string
-        required: true
+        default: ""
+      go-modules:
+        description: tag every nested go.mod with the next develop snapshot and warm the Go proxy
+        type: boolean
+        default: false
+      tools-ref:
+        description: kumi-blocks/tools ref the release scripts come from
+        type: string
+        default: develop
       environment:
         type: string
         default: dev
       gitops-file:
-        description: file in kumi-gitops that holds the image tag, e.g. environments/dev/core-kura/image.yaml
+        description: file in kumi-gitops that holds the image tag; empty skips the promotion
         type: string
-        required: true
+        default: ""
       tag-paths:
         description: space-separated yq paths in gitops-file set to the new tag
         type: string
         default: .image.tag
-      prebuild-target:
-        description: make target that prepares the Docker context (e.g. the Kagi jar); empty skips it
-        type: string
-        default: ""
-      java-version:
-        description: set with prebuild-target when it runs Maven
-        type: string
-        default: ""
-      go-version:
-        description: set with prebuild-target when it runs Go tools, e.g. kumi-apitools
-        type: string
-        default: ""
       argocd-app:
         description: Argo CD Application to wait for (Synced and Healthy at the new commit); empty skips the wait
         type: string
@@ -45,14 +45,8 @@ on:
         type: number
         default: 5
     secrets:
-      KUMI_CI_APP_ID:
-        required: false
-      KUMI_CI_APP_PRIVATE_KEY:
-        required: false
-      KUMI_PACKAGES_TOKEN:
-        required: false
       KUMI_GITOPS_APP_ID:
-        description: GitHub App with Contents write installed only on kumi-gitops
+        description: GitHub App with Contents write installed only on kumi-gitops, used only with gitops-file
         required: false
       KUMI_GITOPS_APP_PRIVATE_KEY:
         required: false
@@ -61,91 +55,149 @@ on:
         value: ${{ jobs.promote.outputs.tag }}
       gitops-revision:
         value: ${{ jobs.promote.outputs.revision }}
+      go-version:
+        value: ${{ jobs.modules.outputs.version }}
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY: ghcr.io/kumi-blocks
-  TAG: ${{ github.event.pull_request.head.sha || github.sha }}
-  GOPRIVATE: github.com/kumi-blocks/*
+  TAG: ${{ github.sha }}
   GOWORK: "off"
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.images.outputs.images }}
+    steps:
+      - name: Snapshots come only from develop
+        if: github.ref != 'refs/heads/develop'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          echo "::error::cd publishes snapshots of develop only, not ${REF}; finals come from main through release-pipeline.yml"
+          exit 1
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: Dockerfile
+          sparse-checkout-cone-mode: false
+      - name: Images
+        id: images
+        env:
+          IMAGES: ${{ inputs.images }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          if [ -z "$IMAGES" ]; then
+            if [ -f Dockerfile ]; then IMAGES=$(jq -cn --arg n "$REPO" '[{name: $n}]'); else IMAGES='[]'; fi
+          fi
+          jq -e 'type == "array"' <<<"$IMAGES" >/dev/null
+          echo "images=$(jq -c . <<<"$IMAGES")" >>"$GITHUB_OUTPUT"
+
   build:
+    needs: plan
+    if: needs.plan.outputs.images != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: true
       matrix:
-        image: ${{ fromJSON(inputs.images) }}
-    env:
-      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
-      KUMI_MAVEN_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN || github.token }}
+        image: ${{ fromJSON(needs.plan.outputs.images) }}
     steps:
-      - id: app-token
-        if: env.KUMI_CI_APP_ID != ''
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ secrets.KUMI_CI_APP_ID }}
-          private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
-          owner: kumi-blocks
-          permission-contents: read
-      - name: Git auth for kumi-blocks
-        if: steps.app-token.outputs.token != '' && inputs.prebuild-target != ''
-        env:
-          TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-labs/"
-          git config --global maintenance.auto false
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
           persist-credentials: false
-      - if: inputs.java-version != ''
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: ${{ inputs.java-version }}
-          cache: maven
-          server-id: github-kumi
-          server-username-env-var: GITHUB_ACTOR
-          server-password-env-var: KUMI_MAVEN_TOKEN
-      - if: inputs.go-version != ''
-        uses: actions/setup-go@v7
-        with:
-          go-version: ${{ inputs.go-version }}
-          cache: false
-      - name: make ${{ inputs.prebuild-target }}
-        if: inputs.prebuild-target != ''
-        run: make ${{ inputs.prebuild-target }}
+      - name: Go version of go.mod
+        id: go
+        working-directory: ${{ matrix.image.context || '.' }}
+        run: |
+          version=""
+          if [ -f go.mod ]; then
+            version=$(sed -nE 's/^toolchain go([0-9.]+)$/\1/p' go.mod)
+            [ -n "$version" ] || version=$(sed -nE 's/^go ([0-9.]+)$/\1/p' go.mod)
+          fi
+          echo "version=${version}" >>"$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Build ${{ matrix.image.name }}:${{ env.TAG }}${{ github.event_name == 'push' && ' and push' || '' }}
+      - name: Build and push ${{ matrix.image.name }}:${{ env.TAG }} and :develop
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.image.context || '.' }}
           target: ${{ matrix.image.target || '' }}
           platforms: linux/amd64
-          push: ${{ github.event_name == 'push' }}
+          push: true
           provenance: false
-          tags: ${{ env.REGISTRY }}/${{ matrix.image.name }}:${{ env.TAG }}
+          tags: |
+            ${{ env.REGISTRY }}/${{ matrix.image.name }}:${{ env.TAG }}
+            ${{ env.REGISTRY }}/${{ matrix.image.name }}:develop
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.TAG }}
-          build-args: VERSION=${{ env.TAG }}
-          secrets: ${{ format('{0}', matrix.image['build-secret']) != 'false' && format('github_token={0}', steps.app-token.outputs.token) || '' }}
+          build-args: |
+            VERSION=${{ env.TAG }}
+            ${{ steps.go.outputs.version != '' && format('GO_VERSION={0}', steps.go.outputs.version) || '' }}
           cache-from: type=gha,scope=${{ matrix.image.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
 
+  modules:
+    needs: plan
+    if: inputs.go-modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: cd-modules-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      version: ${{ steps.tags.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Release scripts from kumi-blocks/tools@${{ inputs.tools-ref }}
+        uses: actions/checkout@v7
+        with:
+          repository: kumi-blocks/tools
+          ref: ${{ github.repository == 'kumi-blocks/tools' && github.sha || inputs.tools-ref }}
+          path: .kumi-release-tools
+          sparse-checkout: scripts/release
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - name: Snapshot tags
+        id: tags
+        env:
+          MODE: snapshot
+          PUSH: "1"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          .kumi-release-tools/scripts/release/gomods.sh
+      - name: Warm the Go proxy
+        if: steps.tags.outputs.version != ''
+        env:
+          VERSION: ${{ steps.tags.outputs.version }}
+          MODULES: ${{ steps.tags.outputs.modules }}
+        run: |
+          .kumi-release-tools/scripts/release/proxy-warm.sh
+          echo "Go modules at \`${VERSION}\`: ${MODULES}" >>"$GITHUB_STEP_SUMMARY"
+
   promote:
-    if: github.event_name == 'push'
     needs: build
+    if: inputs.gitops-file != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -169,7 +221,7 @@ jobs:
           permission-contents: write
       - uses: actions/checkout@v7
         with:
-          repository: kumi-labs/kumi-gitops
+          repository: kumi-blocks/kumi-gitops
           ref: develop
           token: ${{ steps.app-token.outputs.token }}
           path: kumi-gitops
@@ -182,7 +234,8 @@ jobs:
           FILE: ${{ inputs.gitops-file }}
           PATHS: ${{ inputs.tag-paths }}
           SOURCE: ${{ github.repository }}
-          EVENT: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || github.ref_name }}"
+          ENVIRONMENT: ${{ inputs.environment }}
+          EVENT: ${{ github.ref_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -198,12 +251,12 @@ jobs:
             echo "$FILE already at $TAG" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          git commit -qam "${{ inputs.environment }}: ${SOURCE#*/} ${TAG:0:7}" -m "From ${SOURCE}@${TAG} (${EVENT})." -m "Run: ${RUN_URL}"
+          git commit -qam "${ENVIRONMENT}: ${SOURCE#*/} ${TAG:0:7}" -m "From ${SOURCE}@${TAG} (${EVENT})." -m "Run: ${RUN_URL}"
           for attempt in 1 2 3 4 5; do
             if git push -q origin HEAD:develop; then
               revision=$(git rev-parse HEAD)
               echo "revision=$revision" >> "$GITHUB_OUTPUT"
-              echo "kumi-gitops: [\`${revision:0:7}\`](https://github.com/kumi-labs/kumi-gitops/commit/$revision) sets \`$FILE\` to \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+              echo "kumi-gitops: [\`${revision:0:7}\`](https://github.com/kumi-blocks/kumi-gitops/commit/$revision) sets \`$FILE\` to \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             echo "push rejected, rebasing on develop ($attempt)" >&2
@@ -215,13 +268,13 @@ jobs:
               echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            git commit -qam "${{ inputs.environment }}: ${SOURCE#*/} ${TAG:0:7}" -m "From ${SOURCE}@${TAG} (${EVENT})." -m "Run: ${RUN_URL}"
+            git commit -qam "${ENVIRONMENT}: ${SOURCE#*/} ${TAG:0:7}" -m "From ${SOURCE}@${TAG} (${EVENT})." -m "Run: ${RUN_URL}"
           done
           exit 1
 
   wait:
     if: inputs.argocd-app != ''
-    needs: promote
+    needs: [plan, promote]
     runs-on: ${{ fromJSON(inputs.wait-runner) }}
     timeout-minutes: ${{ inputs.wait-timeout-minutes }}
     concurrency:
@@ -233,7 +286,7 @@ jobs:
           KUBECONFIG: ${{ inputs.wait-kubeconfig }}
           APP: ${{ inputs.argocd-app }}
           REVISION: ${{ needs.promote.outputs.revision }}
-          IMAGES: ${{ inputs.images }}
+          IMAGES: ${{ needs.plan.outputs.images }}
         run: |
           kubectl -n argocd annotate application "$APP" argocd.argoproj.io/refresh=normal --overwrite >/dev/null
           while true; do
@@ -253,4 +306,3 @@ jobs:
             fi
             sleep 10
           done
-

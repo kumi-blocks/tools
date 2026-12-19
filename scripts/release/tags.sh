@@ -6,6 +6,10 @@ TAG_PREFIXES="${TAG_PREFIXES:-}"
 COMPONENT_TAGS="${COMPONENT_TAGS:-}"
 out="${GITHUB_OUTPUT:-/dev/stdout}"
 head=$(git rev-parse HEAD)
+if ! git merge-base --is-ancestor "$head" refs/remotes/origin/main 2>/dev/null; then
+  echo "::error::release tags are created only on a commit of main, and ${head:0:12} is not on origin/main" >&2
+  exit 1
+fi
 
 new=()
 add_tag() {

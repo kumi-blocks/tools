@@ -49,7 +49,7 @@ Os workflows de `.github/workflows` são chamados pelo `ci.yml` de cada reposit�
 | `go-ci.yml` | job `check` (lint e testes de unidade no mesmo runner, com cache de módulos, build e golangci-lint) e `integration` (alvos com Docker, em matriz) |
 | `java-ci.yml` | build e testes Maven |
 | `helm-ci.yml` | lint e testes dos charts |
-| `cd.yml` | constrói a imagem; no push na `develop` também publica, grava a tag no `kumi-gitops` e espera o Argo CD |
+| `cd.yml` | no push na `develop`, publica os snapshots: a imagem `:<sha>` e `:develop` e, com `go-modules`, a tag `<pasta>/vX.Y.Z-snapshot.N` de cada módulo Go aninhado; a gravação no `kumi-gitops` e a espera do Argo CD são opcionais |
 | `openapi-publish.yml` | exporta o OpenAPI que o binário serve; confere drift contra o contrato, vacuum e oasdiff contra a versão publicada; só no merge do PR de release na `main`, abre o PR no repositório unificado de docs com o App de release (ADR 10; exemplos em `examples/`) |
 | `release-pipeline.yml` | release por PR `develop` → `main` com `Release X.Y.Z` no título: valida, cria tags e a release do GitHub, publica os artefatos (seção [Release](#release)) |
 
@@ -66,13 +66,17 @@ Um PR desatualizado ou vermelho não entra: nenhum CI depois do merge pega o que
 
 A regra é a mesma em todo repositório da `kumi-blocks`. Ninguém cria tag, roda `mvn deploy`, publica chart ou abre o PR da doc à mão.
 
+- **Snapshot:** a `develop` só publica snapshots, pelo `cd.yml`. A imagem ganha `:<sha>` e `:develop`. Cada módulo Go aninhado (como os da `libs`) ganha `<pasta>/vX.Y.Z-snapshot.N`, em que `X.Y.Z` é o próximo patch da última release (`0.1.0` antes da primeira) e `N` conta os snapshots dessa base. O Go nunca escolhe um snapshot no lugar de uma versão final.
+- **Final:** só a `main` publica `vX.Y.Z`, `<pasta>/vX.Y.Z` e a imagem `:X.Y.Z`, pelo `release-pipeline.yml`. O `tags.sh` e o `gomods.sh` recusam uma versão final fora da `main` e um snapshot fora da `develop`, e o job `tag-guard` falha quando alguém empurra uma tag à mão fora do branch dela.
+- **Módulos Go:** as tags ficam num commit carimbo, filho do commit publicado, em que só os `require` entre módulos do mesmo repositório mudam para a versão da tag. Os branches mantêm os `replace` internos. Um serviço troca de versão das libs com `scripts/release/libs-bump.sh vX.Y.Z[-snapshot.N]`.
+
 1. **Abrir o PR.** Abra um PR da `develop` para a `main` com o título `Release X.Y.Z`. O título é a decisão: nenhum arquivo leva a versão.
 2. **Validação.** Enquanto o PR está aberto, o job `release / version` confere:
    - o formato do título;
    - se a versão é exatamente o próximo patch, minor ou major da última tag `vX.Y.Z`;
    - o branch de origem;
    - nos serviços com contrato, a mudança em `api/`: uma quebra exige major (minor enquanto a versão for 0.x), e uma adição exige pelo menos minor;
-   - se nenhum `go.mod` usa pseudo-versão de módulo da `kumi-blocks`.
+   - se nenhum `go.mod` usa pseudo-versão nem snapshot de módulo da `kumi-blocks`, nem `replace` para fora do repositório.
 
    O resumo do job mostra o que o merge vai gerar.
 3. **Merge.** O merge é por **merge commit**, nunca squash. No merge, a esteira:
@@ -83,7 +87,7 @@ A regra é a mesma em todo repositório da `kumi-blocks`. Ninguém cria tag, rod
 | Tipo | O que sai |
 |---|---|
 | serviço | a imagem da `develop` ganha a tag `X.Y.Z`, sem rebuild. A versão fica registrada no arquivo do `kumi-gitops` que o serviço passa em `gitops-file`, e abre o PR do contrato no `kumi-api-docs` |
-| lib | tags Go; no Java, a versão do release entra no `pom.xml` (sem commit) e o alvo `make java-deploy` do repo publica no GitHub Packages do próprio repo. A esteira passa em `MAVEN_ARGS` o `settings.xml`, o repositório de deploy e o `-DskipTests` |
+| lib | tags Go `<pasta>/vX.Y.Z` de cada módulo aninhado (`go-modules: true`), com o proxy do Go aquecido; no Java, a versão do release entra no `pom.xml` (sem commit) e o alvo `make java-deploy` do repo publica no GitHub Packages do próprio repo. A esteira passa em `MAVEN_ARGS` o `settings.xml`, o repositório de deploy e o `-DskipTests` |
 | `kumi-helm` | os charts que mudaram desde a última release, na versão do release |
 | `kumi-api-docs` | a `main`, que o Mintlify publica |
 
@@ -100,7 +104,7 @@ O PR do contrato no `kumi-api-docs` tem merge automático quando o CI fica verde
 - **Serviço:** reverta o commit do bot no `kumi-gitops`.
 - **Lib:** lance um patch novo. No Go, marque a versão ruim com `retract` no `go.mod`.
 
-**Proteção:** o plano Free não protege branch de repositório privado. Por isso o job `release / guard` falha e abre uma issue quando a `main` muda sem o merge de um PR `Release`.
+**Proteção:** `scripts/protect-branches.sh [repo...]` aplica os rulesets de cada repositório: a `main` só muda por PR com merge commit e o check `release / version` verde, a `main` e a `develop` não são apagadas nem reescritas por force push, e uma tag publicada não muda nem é apagada. `DRY_RUN=1` mostra os payloads. O job `release / guard` continua de rede: ele falha e abre uma issue quando a `main` muda sem o merge de um PR `Release`.
 
 Cada repositório chama o template com um `release.yml` curto. O do próprio `kumi-tools` usa `component-tags: kumi-apitools=kumi-apitools/VERSION`: a tag `kumi-apitools/vX.Y.Z` sai quando o `kumi-apitools/VERSION` muda.
 

@@ -76,13 +76,17 @@ expect_output "no tags and no floor" "previous=0.0.0" version "Release 0.1.0" de
 
 repo
 git commit -q --allow-empty -m two
+check "tags outside main fail" "only on a commit of main" env VERSION=0.3.0 "$here/tags.sh"
+git push -q origin HEAD:main && git fetch -q origin
 check "tags are created and pushed" ok env VERSION=0.3.0 TAG_PREFIXES="go java/" PUSH=1 "$here/tags.sh"
 check "remote has the tags" ok sh -c "git ls-remote --tags origin | grep -q 'refs/tags/java/v0.3.0$' && git ls-remote --tags origin | grep -q 'refs/tags/v0.3.0$'"
 check "a re-run at the same commit is a no-op" ok env VERSION=0.3.0 TAG_PREFIXES="go java/" PUSH=1 "$here/tags.sh"
 git commit -q --allow-empty -m three
+git push -q origin HEAD:main && git fetch -q origin
 check "an existing tag at another commit fails" "already exists" env VERSION=0.3.0 "$here/tags.sh"
 echo 1.4.0 >VERSION
 git add VERSION && git commit -q -m version
+git push -q origin HEAD:main && git fetch -q origin
 expect_output "component tag from a VERSION file" "created tool/v1.4.0" env VERSION=0.4.0 COMPONENT_TAGS="tool=VERSION" "$here/tags.sh"
 
 repo
@@ -93,9 +97,41 @@ check "released requirements pass" ok "$here/gomod.sh"
 printf 'module github.com/kumi-blocks/x/a\n\nrequire github.com/kumi-blocks/libs/kumi-core/go v0.2.1-0.20261215120000-abcdef123456\n' >a/go.mod
 git add a && git commit -q -m pseudo
 check "pseudo-version of a kumi-blocks module fails" "is a pseudo-version\|release that module first" "$here/gomod.sh"
-printf 'module github.com/kumi-blocks/x/a\n\nreplace github.com/kumi-blocks/libs/kumi-core/go => ../kumi-core/go\n' >a/go.mod
+printf 'module github.com/kumi-blocks/x/a\n\nrequire github.com/kumi-blocks/x/b v0.1.0\n\nreplace github.com/kumi-blocks/x/b => ../b\n' >a/go.mod
+git add a && git commit -q -m replace
+check "replace inside the repository passes" ok "$here/gomod.sh"
+printf 'module github.com/kumi-blocks/x/a\n\nreplace github.com/kumi-blocks/libs/kumi-core/go => ../../libs/kumi-core/go\n' >a/go.mod
 git add a && git commit -q -m replace
 check "replace outside the repository fails" "points outside the repository" "$here/gomod.sh"
+printf 'module github.com/kumi-blocks/x/a\n\nrequire github.com/kumi-blocks/libs/kumi-core/go v0.1.0-snapshot.2\n' >a/go.mod
+git add a && git commit -q -m snapshot
+check "a snapshot fails a release" "not snapshots" "$here/gomod.sh"
+check "a snapshot passes on develop" ok env MODE=develop "$here/gomod.sh"
+
+if command -v go >/dev/null && command -v jq >/dev/null; then
+  repo
+  mkdir -p core/go auth/go
+  printf 'module github.com/kumi-blocks/libs/core/go\n\ngo 1.21\n' >core/go/go.mod
+  printf 'module github.com/kumi-blocks/libs/auth/go\n\ngo 1.21\n\nrequire github.com/kumi-blocks/libs/core/go v0.1.0\n\nreplace github.com/kumi-blocks/libs/core/go => ../../core/go\n' >auth/go/go.mod
+  git add -A && git commit -q -m modules && git push -q origin develop
+  expect_output "the first snapshot is 0.1.0-snapshot.1" "version=v0.1.0-snapshot.1" env MODE=snapshot PUSH=1 "$here/gomods.sh"
+  check "the stamp requires the snapshot" ok sh -c "git show auth/go/v0.1.0-snapshot.1:auth/go/go.mod | grep -q 'core/go v0.1.0-snapshot.1'"
+  check "the branch keeps its go.mod" ok sh -c "git diff --quiet HEAD && grep -q 'core/go v0.1.0$' auth/go/go.mod"
+  check "the snapshot tags are pushed" ok sh -c "git ls-remote --tags origin | grep -q 'refs/tags/core/go/v0.1.0-snapshot.1$'"
+  expect_output "a re-run at the same commit reuses its snapshot" "0 new tags at v0.1.0-snapshot.1" env MODE=snapshot "$here/gomods.sh"
+  git commit -q --allow-empty -m next && git push -q origin develop
+  expect_output "the next commit is snapshot 2" "version=v0.1.0-snapshot.2" env MODE=snapshot "$here/gomods.sh"
+  check "a final outside main fails" "only from a commit of main" env MODE=final VERSION=0.1.0 "$here/gomods.sh"
+  git push -q origin develop:main && git fetch -q origin
+  expect_output "a final on main" "version=v0.1.0" env MODE=final VERSION=0.1.0 "$here/gomods.sh"
+  git tag v0.1.0
+  git commit -q --allow-empty -m after && git push -q origin develop
+  expect_output "after a final the snapshots move to the next patch" "version=v0.1.1-snapshot.1" env MODE=snapshot "$here/gomods.sh"
+  git commit -q --allow-empty -m unpushed
+  check "a snapshot outside develop fails" "only from a commit of develop" env MODE=snapshot "$here/gomods.sh"
+else
+  echo "skip gomods: go or jq missing"
+fi
 
 repo
 mkdir -p api/openapi api/gen
