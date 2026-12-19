@@ -406,6 +406,16 @@ jobs:
       - name: make ${{ inputs.prebuild-target }}
         if: inputs.prebuild-target != ''
         run: make ${{ inputs.prebuild-target }}
+      - name: Go version of go.mod
+        id: go
+        working-directory: ${{ matrix.image.context || '.' }}
+        run: |
+          version=""
+          if [ -f go.mod ]; then
+            version=$(sed -nE 's/^toolchain go([0-9.]+)$/\1/p' go.mod)
+            [ -n "$version" ] || version=$(sed -nE 's/^go ([0-9.]+)$/\1/p' go.mod)
+          fi
+          echo "version=${version}" >>"$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -424,8 +434,9 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.HEAD_SHA }}
-          build-args: VERSION=${{ needs.release.outputs.version }}
-          secrets: ${{ format('{0}', matrix.image['build-secret']) != 'false' && format('github_token={0}', steps.app-token.outputs.token) || '' }}
+          build-args: |
+            VERSION=${{ needs.release.outputs.version }}
+            ${{ steps.go.outputs.version != '' && format('GO_VERSION={0}', steps.go.outputs.version) || '' }}
           cache-from: type=gha,scope=${{ matrix.image.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
 
@@ -685,15 +696,21 @@ jobs:
         run: |
           commit=$(git rev-parse "refs/tags/${TAG}^{commit}")
           case "${TAG##*/v}" in
-            *-snapshot.*) branch=develop ;;
-            *-*) echo "pre-release ${TAG} is not a snapshot"; exit 0 ;;
+            *-snapshot.[0-9]*) branch=develop ;;
+            *-*) echo "::error::${TAG}: the pipe makes only finals and -snapshot.N pre-releases"; exit 1 ;;
             *) branch=main ;;
           esac
-          for c in "$commit" "$(git rev-parse --verify --quiet "${commit}^" || true)"; do
-            if [ -n "$c" ] && git merge-base --is-ancestor "$c" "refs/remotes/origin/${branch}"; then
-              echo "${TAG} is on ${branch}"
-              exit 0
-            fi
-          done
+          if git merge-base --is-ancestor "$commit" "refs/remotes/origin/${branch}"; then
+            echo "${TAG} is on ${branch}"
+            exit 0
+          fi
+          parent=$(git rev-parse --verify --quiet "${commit}^" || true)
+          module="github\\.com/${GITHUB_REPOSITORY//./\\.}/"
+          changed=$(git diff --name-only "$parent" "$commit" | grep -v '\(^\|/\)go\.mod$' || true)
+          other=$(git diff -U0 "$parent" "$commit" -- '*go.mod' | grep '^[-+][^-+]' | grep -Ev "^[-+][[:space:]]*(require[[:space:]]+)?${module}[^[:space:]]+ v[^[:space:]]+( // indirect)?$" || true)
+          if [ -n "$parent" ] && git merge-base --is-ancestor "$parent" "refs/remotes/origin/${branch}" && [ -z "$changed" ] && [ -z "$other" ]; then
+            echo "${TAG} is a stamp of ${parent:0:12} on ${branch}"
+            exit 0
+          fi
           echo "::error::${TAG} was pushed by hand outside ${branch}: the pipe tags finals from main and snapshots from develop"
           exit 1
