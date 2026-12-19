@@ -2,13 +2,14 @@
 set -euo pipefail
 
 ORG=kumi-blocks
-SERVICES=(core-kura edge-torii platform-kagi platform-nagare)
-LIBS=(kumi-auth kumi-core kumi-events kumi-runtime kumi-store kumi-tenancy kumi-testkit kumi-java-parent)
-PLATFORM=(kumi-tools kumi-helm kumi-api-docs)
+SERVICES=(kagi kanri kura nagare kiroku mado)
+LIBS=(libs)
+PLATFORM=(tools kumi-helm kumi-api-docs)
 
 ALL=("${SERVICES[@]}" "${LIBS[@]}" "${PLATFORM[@]}")
-GITOPS_WRITERS=("${SERVICES[@]}" kumi-tools)
-PACKAGE_READERS=(kumi-auth kumi-core kumi-events kumi-runtime kumi-store kumi-tenancy kumi-testkit platform-kagi kumi-tools)
+GITOPS_WRITERS=("${SERVICES[@]}" tools)
+PACKAGE_READERS=(libs kagi tools)
+DOCS_PUBLISHERS=(kagi kanri kura nagare kiroku)
 
 set_value() {
   local repo=$1 name=$2 value=$3
@@ -50,6 +51,7 @@ app_group() {
 app_group KUMI_CI_APP "${ALL[@]}"
 app_group KUMI_RELEASE_APP "${ALL[@]}"
 app_group KUMI_GITOPS_APP "${GITOPS_WRITERS[@]}"
+app_group KUMI_DOCS_APP "${DOCS_PUBLISHERS[@]}"
 
 if [ -n "${KUMI_PACKAGES_TOKEN:-}" ]; then
   for repo in "${PACKAGE_READERS[@]}"; do

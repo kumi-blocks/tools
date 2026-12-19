@@ -1,10 +1,13 @@
 name: openapi-publish
 
-# Exports the OpenAPI document a service serves and checks it (drift against the committed contract, lint, breaking
-# changes against the last published version). Only when the release pull request is merged into release-branch does it
-# also open a pull request in the docs repository with services/<service>/openapi.yaml, service.yaml and the changelog
-# entry; pull requests and develop only check (ADR 10-documentacao-de-api).
-# The caller listens to pull_request with the closed type on release-branch (see examples/service-go).
+# Exports the OpenAPI document a service serves and checks it: drift against the committed contract, lint, and breaking
+# changes (on a pull request against the contract of its base branch, on a publish against the version the docs
+# publish). Pull requests only check. A push to publish-branch (the merge of a pull request into develop) or a manual
+# run on it also publishes: it opens, or updates, the one pull request openapi/<service> in the docs repository with
+# services/<service>/openapi.yaml, service.yaml and the changelog entry, only when the contract or its metadata changed,
+# and closes that pull request when the branch serves the published contract again (ADR 38). A run whose commit is no
+# longer the head of publish-branch leaves the publication to the newer run.
+# The caller listens to pull_request and push on develop (see examples/service-go).
 # Scripts: scripts/openapi/check.sh and publish.sh, from kumi-blocks/tools at tools-ref.
 
 on:
@@ -19,15 +22,15 @@ on:
         type: string
         required: true
       route-prefix:
-        description: path the edge serves the service under, e.g. /kura
+        description: path the edge serves the service under, e.g. /kura; / when the service owns the root of its own host
         type: string
         required: true
       export-command:
-        description: shell command that prints on stdout the OpenAPI document the code serves (JSON or YAML)
+        description: shell command, run in the service checkout, that prints on stdout the OpenAPI document the code serves (JSON or YAML)
         type: string
         required: true
       contract:
-        description: committed contract the binary must serve (design-first); empty skips the drift gate
+        description: committed contract the binary must serve, relative to the service checkout; empty skips the drift gate
         type: string
         default: ""
       language:
@@ -40,25 +43,25 @@ on:
       java-version:
         type: string
         default: "21"
-      release-version:
-        description: release of the service this document belongs to; default X.Y.Z from the "Release X.Y.Z" title of the release pull request, else the tag without v, else the short sha
+      libs-ref:
+        description: ref of kumi-blocks/libs checked out next to the service, for the replace directives of go.mod; empty skips it
         type: string
-        default: ""
-      release-branch:
-        description: branch the release pull request merges into (release-pipeline.yml); only its merge publishes
-        type: string
-        default: main
+        default: develop
       allow-breaking:
-        description: let a breaking change through (major release, or minor while 0.x)
+        description: let a breaking change through on the pull request (major line of the contract, or 0.x)
         type: boolean
         default: false
+      publish-branch:
+        description: branch whose pushes publish; pull requests never publish
+        type: string
+        default: develop
       docs-repository:
         description: owner/name of the unified docs repository
         type: string
-        default: kumi-blocks/api-docs
+        default: kumi-blocks/kumi-api-docs
       docs-branch:
         type: string
-        default: main
+        default: develop
       auto-merge:
         description: enable auto-merge on the docs pull request, so it merges when the docs CI is green
         type: boolean
@@ -66,28 +69,23 @@ on:
       tools-ref:
         description: ref of kumi-blocks/tools for the scripts and the pinned vacuum and oasdiff
         type: string
-        default: main
+        default: develop
     secrets:
-      KUMI_CI_APP_ID:
+      KUMI_DOCS_APP_ID:
         required: false
-      KUMI_CI_APP_PRIVATE_KEY:
-        required: false
-      KUMI_RELEASE_APP_ID:
-        required: false
-      KUMI_RELEASE_APP_PRIVATE_KEY:
+      KUMI_DOCS_APP_PRIVATE_KEY:
         required: false
       KUMI_PACKAGES_TOKEN:
         required: false
     outputs:
       pull-request:
-        description: URL of the docs pull request, when publish opened one
+        description: URL of the docs pull request, when publish opened or updated one
         value: ${{ jobs.publish.outputs.pull-request }}
 
 permissions:
   contents: read
 
 env:
-  GOPRIVATE: github.com/kumi-blocks/*
   GOWORK: "off"
   OUT_DIR: ${{ github.workspace }}/.openapi-out
 
@@ -96,73 +94,78 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
-      KUMI_RELEASE_APP_ID: ${{ secrets.KUMI_RELEASE_APP_ID }}
       KUMI_MAVEN_TOKEN: ${{ secrets.KUMI_PACKAGES_TOKEN || github.token }}
     outputs:
-      release-version: ${{ steps.meta.outputs.release-version }}
       docs-owner: ${{ steps.inputs.outputs.docs-owner }}
       docs-name: ${{ steps.inputs.outputs.docs-name }}
+      publish: ${{ steps.inputs.outputs.publish }}
     steps:
       - id: inputs
         name: Validate inputs
         env:
           SERVICE: ${{ inputs.service }}
           LANGUAGE: ${{ inputs.language }}
+          ROUTE_PREFIX: ${{ inputs.route-prefix }}
           DOCS_REPOSITORY: ${{ inputs.docs-repository }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PUBLISH_BRANCH: ${{ inputs.publish-branch }}
         run: |
           [[ "$SERVICE" =~ ^[a-z][a-z0-9-]*$ ]] || { echo "::error::service must be lowercase letters, digits and dashes"; exit 1; }
           [[ "$LANGUAGE" =~ ^(go|java)$ ]] || { echo "::error::language must be go or java"; exit 1; }
+          [[ "$ROUTE_PREFIX" == / || "$ROUTE_PREFIX" =~ ^/[a-z0-9/-]*[a-z0-9]$ ]] || { echo "::error::route-prefix must be / or start with / and not end with /"; exit 1; }
           [[ "$DOCS_REPOSITORY" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "::error::docs-repository must be owner/name"; exit 1; }
           echo "docs-owner=${DOCS_REPOSITORY%%/*}" >>"$GITHUB_OUTPUT"
           echo "docs-name=${DOCS_REPOSITORY#*/}" >>"$GITHUB_OUTPUT"
-      - id: app-token
-        if: env.KUMI_CI_APP_ID != ''
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ secrets.KUMI_CI_APP_ID }}
-          private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
-          owner: kumi-blocks
-          permission-contents: read
+          publish=false
+          if [[ "$EVENT" =~ ^(push|workflow_dispatch)$ ]] && [ "$REF" = "refs/heads/${PUBLISH_BRANCH}" ]; then publish=true; fi
+          echo "publish=${publish}" >>"$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
+          path: service
+          persist-credentials: false
+      - if: inputs.libs-ref != ''
+        uses: actions/checkout@v7
+        with:
+          repository: kumi-blocks/libs
+          ref: ${{ inputs.libs-ref }}
+          path: libs
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: kumi-blocks/tools
           ref: ${{ inputs.tools-ref }}
           path: .kumi-tools
-          token: ${{ steps.app-token.outputs.token || github.token }}
           persist-credentials: false
           sparse-checkout: |
             kumi-apitools
             scripts/openapi
-      - id: docs-read-token
-        if: env.KUMI_RELEASE_APP_ID != ''
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ secrets.KUMI_RELEASE_APP_ID }}
-          private-key: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ steps.inputs.outputs.docs-owner }}
-          repositories: ${{ steps.inputs.outputs.docs-name }}
-          permission-contents: read
-      - name: Read the last published version
+      # A pull request is compared with the contract its base branch serves, so a breaking change already merged and
+      # not yet published does not fail the next pull request. A publish is compared with what the docs publish.
+      - name: Read the previous version
         env:
-          GH_TOKEN: ${{ steps.docs-read-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           DOCS_REPOSITORY: ${{ inputs.docs-repository }}
           DOCS_BRANCH: ${{ inputs.docs-branch }}
           SERVICE: ${{ inputs.service }}
+          PUBLISH: ${{ steps.inputs.outputs.publish }}
+          CONTRACT: ${{ inputs.contract }}
+          REPOSITORY: ${{ github.repository }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           mkdir -p "$OUT_DIR"
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::KUMI_RELEASE_APP_ID is not set: no breaking-change check against the published version"
-            exit 0
+          if [ "$PUBLISH" != true ] && [ -n "$CONTRACT" ] && [ -n "$BASE_REF" ]; then
+            url="repos/${REPOSITORY}/contents/${CONTRACT}?ref=${BASE_REF}"
+            where="${REPOSITORY}@${BASE_REF}"
+          else
+            url="repos/${DOCS_REPOSITORY}/contents/services/${SERVICE}/openapi.yaml?ref=${DOCS_BRANCH}"
+            where="${DOCS_REPOSITORY}"
           fi
-          if gh api -H "Accept: application/vnd.github.raw" \
-            "repos/${DOCS_REPOSITORY}/contents/services/${SERVICE}/openapi.yaml?ref=${DOCS_BRANCH}" >"$OUT_DIR/previous.yaml" 2>"$OUT_DIR/previous.err"; then
+          if gh api -H "Accept: application/vnd.github.raw" "$url" >"$OUT_DIR/previous.yaml" 2>"$OUT_DIR/previous.err"; then
             echo "OPENAPI_PREVIOUS=$OUT_DIR/previous.yaml" >>"$GITHUB_ENV"
+            echo "comparing with the contract in ${where}"
           elif grep -q "404" "$OUT_DIR/previous.err"; then
-            echo "${SERVICE} is not published in ${DOCS_REPOSITORY} yet"
+            echo "${SERVICE} has no contract in ${where} yet"
           else
             cat "$OUT_DIR/previous.err" >&2
             exit 1
@@ -170,7 +173,7 @@ jobs:
       - if: inputs.language == 'go'
         uses: actions/setup-go@v7
         with:
-          go-version-file: ${{ inputs.go-version-file }}
+          go-version-file: service/${{ inputs.go-version-file }}
           cache: false
       - if: inputs.language == 'java'
         uses: actions/setup-java@v6
@@ -178,6 +181,7 @@ jobs:
           distribution: temurin
           java-version: ${{ inputs.java-version }}
           cache: maven
+          cache-dependency-path: service/pom.xml
           server-id: github-kumi
           server-username-env-var: GITHUB_ACTOR
           server-password-env-var: KUMI_MAVEN_TOKEN
@@ -196,36 +200,17 @@ jobs:
             echo "OASDIFF=$bin/oasdiff"
             echo "VACUUM_RULESET=$PWD/config/vacuum.yaml"
           } >>"$GITHUB_ENV"
-      - id: meta
-        name: Release version
-        env:
-          INPUT_VERSION: ${{ inputs.release-version }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
-        run: |
-          version="$INPUT_VERSION"
-          if [ -z "$version" ] && [[ "$PR_TITLE" =~ ^Release\ ((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]; then version="${BASH_REMATCH[1]}"; fi
-          if [ -z "$version" ] && [ "$REF_TYPE" = tag ]; then version="${REF_NAME#v}"; fi
-          [ -n "$version" ] || version="${SHA:0:12}"
-          echo "release-version=${version}" >>"$GITHUB_OUTPUT"
       - name: Export, drift, lint and breaking changes
+        working-directory: service
         env:
           SERVICE: ${{ inputs.service }}
           OPENAPI_EXPORT: ${{ inputs.export-command }}
           OPENAPI_CONTRACT: ${{ inputs.contract }}
-          ALLOW_BREAKING: ${{ inputs.allow-breaking }}
-          TOKEN: ${{ steps.app-token.outputs.token }}
+          # A push already merged: the docs follow the branch, and the entry is marked as breaking instead of blocked.
+          ALLOW_BREAKING: ${{ inputs.allow-breaking || steps.inputs.outputs.publish == 'true' }}
         run: |
-          if [ -n "$TOKEN" ]; then
-            export GIT_CONFIG_COUNT=2
-            export GIT_CONFIG_KEY_0="url.https://x-access-token:${TOKEN}@github.com/kumi-blocks/.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/kumi-blocks/"
-            export GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
-          fi
-          unset TOKEN
           status=0
-          .kumi-tools/scripts/openapi/check.sh || status=$?
+          "$GITHUB_WORKSPACE/.kumi-tools/scripts/openapi/check.sh" || status=$?
           cat "$OUT_DIR/summary.md" >>"$GITHUB_STEP_SUMMARY"
           exit "$status"
       - uses: actions/upload-artifact@v7
@@ -244,49 +229,36 @@ jobs:
 
   publish:
     needs: check
-    if: >-
-      github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged &&
-      github.event.pull_request.base.ref == inputs.release-branch
+    if: needs.check.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
       group: openapi-publish-${{ inputs.docs-repository }}-${{ inputs.service }}
       cancel-in-progress: false
     env:
-      KUMI_CI_APP_ID: ${{ secrets.KUMI_CI_APP_ID }}
-      KUMI_RELEASE_APP_ID: ${{ secrets.KUMI_RELEASE_APP_ID }}
+      KUMI_DOCS_APP_ID: ${{ secrets.KUMI_DOCS_APP_ID }}
     outputs:
       pull-request: ${{ steps.pr.outputs.url }}
     steps:
-      - name: Require the release App
-        if: env.KUMI_RELEASE_APP_ID == ''
+      - name: Require the docs App
+        if: env.KUMI_DOCS_APP_ID == ''
         run: |
-          echo "::error::set KUMI_RELEASE_APP_ID and KUMI_RELEASE_APP_PRIVATE_KEY: the release App, installed on the docs repository with contents and pull requests write"
+          echo "::error::set KUMI_DOCS_APP_ID and KUMI_DOCS_APP_PRIVATE_KEY: the docs App, installed on ${{ inputs.docs-repository }} with contents and pull requests write"
           exit 1
       - id: docs-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.KUMI_RELEASE_APP_ID }}
-          private-key: ${{ secrets.KUMI_RELEASE_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.KUMI_DOCS_APP_ID }}
+          private-key: ${{ secrets.KUMI_DOCS_APP_PRIVATE_KEY }}
           owner: ${{ needs.check.outputs.docs-owner }}
           repositories: ${{ needs.check.outputs.docs-name }}
           permission-contents: write
           permission-pull-requests: write
-      - id: app-token
-        if: env.KUMI_CI_APP_ID != ''
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ secrets.KUMI_CI_APP_ID }}
-          private-key: ${{ secrets.KUMI_CI_APP_PRIVATE_KEY }}
-          owner: kumi-blocks
-          repositories: tools
-          permission-contents: read
       - uses: actions/checkout@v7
         with:
           repository: kumi-blocks/tools
           ref: ${{ inputs.tools-ref }}
           path: .kumi-tools
-          token: ${{ steps.app-token.outputs.token || github.token }}
           sparse-checkout: scripts/openapi
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -306,41 +278,54 @@ jobs:
           SERVICE: ${{ inputs.service }}
           TITLE: ${{ inputs.title }}
           ROUTE_PREFIX: ${{ inputs.route-prefix }}
-          RELEASE_VERSION: ${{ needs.check.outputs.release-version }}
           SOURCE: ${{ github.repository }}@${{ github.sha }}
         run: .kumi-tools/scripts/openapi/publish.sh
       - id: pr
-        name: Open the pull request
+        name: Open or update the pull request
         working-directory: .api-docs
         env:
           GH_TOKEN: ${{ steps.docs-token.outputs.token }}
+          SOURCE_TOKEN: ${{ github.token }}
+          PUBLISH_BRANCH: ${{ inputs.publish-branch }}
           SERVICE: ${{ inputs.service }}
-          VERSION: ${{ needs.check.outputs.release-version }}
+          SHA: ${{ github.sha }}
           DOCS_BRANCH: ${{ inputs.docs-branch }}
           AUTO_MERGE: ${{ inputs.auto-merge }}
           SOURCE_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "docs already have ${SERVICE} ${VERSION}" | tee -a "$GITHUB_STEP_SUMMARY"
+          head="$(GH_TOKEN="$SOURCE_TOKEN" gh api "repos/${SOURCE_REPO}/commits/${PUBLISH_BRANCH}" -q .sha)"
+          if [ "$head" != "$SHA" ]; then
+            echo "${PUBLISH_BRANCH} moved to ${head:0:12} after ${SHA:0:12}: the newer run publishes" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          branch="openapi/${SERVICE}-${VERSION}"
+          branch="openapi/${SERVICE}"
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "the docs already have the contract ${SERVICE} serves at ${SHA:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
+            if url="$(gh pr view "$branch" --json url,state -q 'select(.state == "OPEN") | .url' 2>/dev/null)" && [ -n "$url" ]; then
+              gh pr close "$url" --delete-branch --comment "A \`${PUBLISH_BRANCH}\` de ${SOURCE_REPO} voltou a servir o contrato publicado (${SHA:0:12}): nada a publicar."
+              echo "closed ${url}: it carried a contract ${SOURCE_REPO} no longer serves" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 0
+          fi
           header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::${header#AUTHORIZATION: basic }"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="$header"
           git config user.name "kumi-docs[bot]"
           git config user.email "kumi-docs[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add -A services docs.json
-          git commit -qm "docs: ${SERVICE} ${VERSION}" -m "OpenAPI served by ${SOURCE_REPO} ${VERSION}." -m "Run: ${RUN_URL}"
+          git add -A "services/${SERVICE}" docs.json erros.mdx
+          title="docs: ${SERVICE} at ${SOURCE_REPO}@${SHA:0:12}"
+          git commit -qm "$title" -m "OpenAPI served by ${SOURCE_REPO} at ${SHA}." -m "Run: ${RUN_URL}"
           git push --force origin "$branch"
-          body="$(cat "${OUT_DIR}/summary.md")"$'\n\n'"Aberto pelo \`openapi-publish\` em ${RUN_URL}."
+          body="$(cat "${OUT_DIR}/summary.md")"$'\n\n'"Aberto pelo \`openapi-publish\` em ${RUN_URL}. O branch é refeito a partir da \`${DOCS_BRANCH}\` a cada merge no serviço, então este PR sempre traz o contrato mais recente."
           if url="$(gh pr view "$branch" --json url,state -q 'select(.state == "OPEN") | .url' 2>/dev/null)" && [ -n "$url" ]; then
-            gh pr edit "$branch" --body "$body" >/dev/null
+            gh pr edit "$branch" --title "$title" --body "$body" >/dev/null
           else
-            url="$(gh pr create --base "$DOCS_BRANCH" --head "$branch" --title "docs: ${SERVICE} ${VERSION}" --body "$body")"
+            url="$(gh pr create --base "$DOCS_BRANCH" --head "$branch" --title "$title" --body "$body")"
           fi
-          if [ "$AUTO_MERGE" = "true" ]; then gh pr merge "$url" --auto --merge; fi
+          if [ "$AUTO_MERGE" = "true" ] && ! gh pr merge "$url" --auto --merge; then
+            echo "::warning::auto-merge is not available on ${url}: it needs auto-merge allowed and a required check on ${DOCS_BRANCH}; the pull request stays open"
+          fi
           echo "url=${url}" >>"$GITHUB_OUTPUT"
           echo "docs pull request: ${url}" | tee -a "$GITHUB_STEP_SUMMARY"

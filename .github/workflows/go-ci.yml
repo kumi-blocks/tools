@@ -66,7 +66,7 @@ jobs:
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-labs/"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/kumi-blocks/".insteadOf "https://github.com/kumi-blocks/"
           git config --global maintenance.auto false
       - &checkout
         uses: actions/checkout@v7

@@ -14,7 +14,7 @@ Ferramentas de desenvolvimento e de entrega da Kumi num repositório só. Serve 
 | `kumi-apitools/` | regras e geradores de contrato e de catálogo de erros (ADR 10), versionado pelas tags `kumi-apitools/vX.Y.Z` |
 | `dev-issuer/` | emissor de tokens só para rodar um serviço local (os `config/local.env` dos serviços apontam para ele); nunca para um ambiente |
 | `kumi-license/` | emissão interna da licença e do `tenants.json` do BYOC (ADR 22); não vai para o cliente |
-| `examples/` | um serviço Go e um serviço Java mínimos com o contrato gerado do código, e o esqueleto do repositório de docs (`api-docs`) |
+| `examples/` | um serviço Go e um serviço Java mínimos com o contrato gerado do código e a chamada do `openapi-publish` |
 | `scripts/` | os scripts que os workflows chamam (`release/`, `openapi/`), a checagem das referências entre workflows e o `set-ci-secrets.sh` |
 
 ## Rodar e testar
@@ -49,8 +49,8 @@ Os workflows de `.github/workflows` são chamados pelo `ci.yml` de cada reposit�
 | `go-ci.yml` | job `check` (lint e testes de unidade no mesmo runner, com cache de módulos, build e golangci-lint) e `integration` (alvos com Docker, em matriz) |
 | `java-ci.yml` | build e testes Maven |
 | `helm-ci.yml` | lint e testes dos charts |
-| `cd.yml` | no push na `develop`, publica os snapshots: a imagem `:<sha>` e `:develop` e, com `go-modules`, a tag `<pasta>/vX.Y.Z-snapshot.N` de cada módulo Go aninhado; a gravação no `kumi-gitops` e a espera do Argo CD são opcionais |
-| `openapi-publish.yml` | exporta o OpenAPI que o binário serve; confere drift contra o contrato, vacuum e oasdiff contra a versão publicada; só no merge do PR de release na `main`, abre o PR no repositório unificado de docs com o App de release (ADR 10; exemplos em `examples/`) |
+| `cd.yml` | publica os snapshots quando o repositório que chama dispara: a imagem `:<sha>` e `:develop` e, com `go-modules`, a tag `<pasta>/vX.Y.Z-snapshot.N` de cada módulo Go aninhado; a gravação no `kumi-gitops` e a espera do Argo CD são opcionais |
+| `openapi-publish.yml` | exporta o OpenAPI que o binário serve; confere drift contra o contrato, vacuum e oasdiff contra a versão publicada em `kumi-blocks/kumi-api-docs`. No PR só confere; no push na `develop`, quando o contrato mudou, abre ou atualiza o PR `openapi/<serviço>` no repositório de docs (ADR 10 e 38; exemplos em `examples/`) |
 | `release-pipeline.yml` | release por PR `develop` → `main` com `Release X.Y.Z` no título: valida, cria tags e a release do GitHub, publica os artefatos (seção [Release](#release)) |
 
 ### Regra de merge
@@ -86,12 +86,11 @@ A regra é a mesma em todo repositório da `kumi-blocks`. Ninguém cria tag, rod
 
 | Tipo | O que sai |
 |---|---|
-| serviço | a imagem da `develop` ganha a tag `X.Y.Z`, sem rebuild. A versão fica registrada no arquivo do `kumi-gitops` que o serviço passa em `gitops-file`, e abre o PR do contrato no `kumi-api-docs` |
+| serviço | a imagem da `develop` ganha a tag `X.Y.Z`, sem rebuild. A versão fica registrada no arquivo do `kumi-gitops` que o serviço passa em `gitops-file` |
 | lib | tags Go `<pasta>/vX.Y.Z` de cada módulo aninhado (`go-modules: true`), com o proxy do Go aquecido; no Java, a versão do release entra no `pom.xml` (sem commit) e o alvo `make java-deploy` do repo publica no GitHub Packages do próprio repo. A esteira passa em `MAVEN_ARGS` o `settings.xml`, o repositório de deploy e o `-DskipTests` |
 | `kumi-helm` | os charts que mudaram desde a última release, na versão do release |
-| `kumi-api-docs` | a `main`, que o Mintlify publica |
 
-O PR do contrato no `kumi-api-docs` tem merge automático quando o CI fica verde. Se o `docs-check` pedir página, guia ou rota no Torii, o PR fica aberto com a lista do que falta.
+O contrato não depende da release: cada merge na `develop` de um serviço que muda o contrato abre ou atualiza o PR dele no `kumi-api-docs` (`openapi-publish.yml`, ADR 38).
 
 **Hotfix:**
 
@@ -121,7 +120,6 @@ No plano Free, secret da org não chega a repositório privado, então cada repo
 | `KUMI_CI_APP_ID`, `KUMI_CI_APP_KEY_FILE` | `KUMI_CI_APP_ID`, `KUMI_CI_APP_PRIVATE_KEY` | todos menos o `kumi-gitops` |
 | `KUMI_RELEASE_APP_ID`, `KUMI_RELEASE_APP_KEY_FILE` | `KUMI_RELEASE_APP_ID`, `KUMI_RELEASE_APP_PRIVATE_KEY` | todos menos o `kumi-gitops` |
 | `KUMI_GITOPS_APP_ID`, `KUMI_GITOPS_APP_KEY_FILE` | `KUMI_GITOPS_APP_ID`, `KUMI_GITOPS_APP_PRIVATE_KEY` | serviços e `kumi-tools` |
-| `KUMI_DOCS_APP_ID`, `KUMI_DOCS_APP_KEY_FILE` (ainda não no script) | `KUMI_DOCS_APP_ID`, `KUMI_DOCS_APP_PRIVATE_KEY`: App instalado só no `api-docs`, com `contents` e `pull-requests` de escrita | serviços com API |
 | `KUMI_PACKAGES_TOKEN` | `KUMI_PACKAGES_TOKEN` | repos Java que leem pacotes de outros repos |
 
 ```bash

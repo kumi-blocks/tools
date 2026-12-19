@@ -1,11 +1,7 @@
 name: release
 
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, edited, synchronize, reopened, closed]
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.event.pull_request.number || github.sha }}

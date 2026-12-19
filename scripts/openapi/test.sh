@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # backticks in expected text are markdown
-# Tests check.sh, publish.sh and the docs skeleton scripts against testdata/v1.yaml and versions derived from it.
+# Tests check.sh and publish.sh against testdata/v1.yaml and versions derived from it. The docs repository tests its
+# own navigation and checks (kumi-blocks/kumi-api-docs, scripts/test.sh).
 # VACUUM, OASDIFF and VACUUM_RULESET come from the environment (make test installs them from kumi-apitools).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-skeleton="$(cd "$here/../../examples/api-docs" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 : "${VACUUM:?}" "${OASDIFF:?}" "${VACUUM_RULESET:?}"
@@ -27,6 +27,20 @@ check() {
     failures=$((failures + 1))
   else
     echo "ok   ${name}"
+  fi
+}
+
+says() {
+  local name=$1 want=$2
+  shift 2
+  local got status=0
+  got=$("$@" 2>&1) || status=$?
+  if [ "$status" -eq 0 ] && grep -q -- "$want" <<<"$got"; then
+    echo "ok   ${name}"
+  else
+    echo "FAIL ${name}: want success with '${want}', exit ${status}"
+    printf '%s\n' "$got" | awk '{print "    " $0}'
+    failures=$((failures + 1))
   fi
 }
 
@@ -60,53 +74,40 @@ check "export that is not OpenAPI 3 fails" "OpenAPI 3" run_check "$work/bad" "ec
 check "export command that fails stops" "" run_check "$work/fail" "exit 3"
 
 docs="$work/docs"
-cp -R "$skeleton" "$docs"
-rm -rf "$docs/services"
+mkdir -p "$docs"
 publish() {
-  DOCS_DIR="$docs" SERVICE="${3:-exemplo}" TITLE=Exemplo ROUTE_PREFIX=/exemplo RELEASE_VERSION="$1" SOURCE=kumi-blocks/exemplo@abc \
-    OUT_DIR="$2" "$here/publish.sh"
+  DOCS_DIR="$docs" SERVICE="${3:-exemplo}" TITLE="${4:-Exemplo}" ROUTE_PREFIX="${5:-/exemplo}" SOURCE="kumi-blocks/exemplo@${1}" \
+    PUBLISHED_AT=2026-12-19 OUT_DIR="$2" "$here/publish.sh"
 }
-check "publish first version" ok publish 0.1.0 "$work/first"
-check "publish additive version" ok publish 0.2.0 "$work/additive"
-check "publish allowed breaking version" ok publish 1.0.0 "$work/allowed"
+entries() { grep -c '^<Update ' "$docs/services/exemplo/changelog.mdx"; }
+check "publish first version" ok publish aaaaaaa "$work/first"
+expect "first entry says so" grep -q "Primeira versão publicada" "$docs/services/exemplo/changelog.mdx"
+says "publish the same contract again" "nothing to write" publish bbbbbbb "$work/first"
+expect "same contract adds no entry" test "$(entries)" = 1
+expect "same contract keeps the source" test "$(yq -r .source "$docs/services/exemplo/service.yaml")" = kumi-blocks/exemplo@aaaaaaa
+check "publish additive version" ok publish ccccccc "$work/additive"
+check "publish allowed breaking version" ok publish ddddddd "$work/allowed"
 expect "published document is the exported one" cmp -s "$docs/services/exemplo/openapi.yaml" "$work/allowed/openapi.yaml"
-expect "changelog is newest first" test "$(grep -o 'label="[^"]*"' "$docs/services/exemplo/changelog.mdx" | tr '\n' ' ')" = 'label="1.0.0" label="0.2.0" label="0.1.0" '
+expect "changelog is newest first" test "$(grep -o 'label="[^"]*"' "$docs/services/exemplo/changelog.mdx" | tr '\n' ' ')" = 'label="2026-12-19 · ddddddd" label="2026-12-19 · ccccccc" label="2026-12-19 · aaaaaaa" '
+expect "additive entry has the oasdiff changelog" grep -q "endpoint added" "$docs/services/exemplo/changelog.mdx"
+expect "path parameters are escaped for MDX" grep -q '&#123;account_id&#125;' "$docs/services/exemplo/changelog.mdx"
+expect "no raw brace in the changelog" test -z "$(grep -n '[{}]' "$docs/services/exemplo/changelog.mdx")"
 expect "breaking version is marked" grep -q "quebra compatibilidade" "$docs/services/exemplo/changelog.mdx"
-expect "service.yaml has the last version" test "$(yq -r .version "$docs/services/exemplo/service.yaml")" = 1.0.0
-expect "navigation has the service tab" test "$(jq -r '.navigation.tabs[1].groups[0].openapi' "$docs/docs.json")" = services/exemplo/openapi.yaml
-expect "navigation has the errors page" test "$(jq -r '.navigation.tabs[1].groups[1].pages[1]' "$docs/docs.json")" = services/exemplo/errors
-expect "errors page lists the codes of each route" grep -q '| `POST /v1/transfers` | `EXEMPLO-0001`, `EXEMPLO-0002`, `KUMI-0001`' "$docs/services/exemplo/errors.mdx"
-expect "catalog page lists every code" grep -q '| `EXEMPLO-0001` | 422 | Insufficient funds | exemplo |' "$docs/erros.mdx"
-check "bad service name" "lowercase" publish 0.1.0 "$work/first" Exemplo
-check "docs check passes" ok "$docs/scripts/check.sh"
-
-spec="$docs/services/exemplo/openapi.yaml"
-cp "$spec" "$work/published.yaml"
-yq -i '.servers[].url |= sub("/exemplo$"; "") | .paths |= with_entries(.key = "/exemplo" + .key)' "$spec"
-"$docs/scripts/build-nav.sh" >/dev/null
-check "route prefix in the paths passes" ok "$docs/scripts/check.sh"
-yq -i '.servers[].url += "/exemplo"' "$spec"
-check "route prefix twice fails" "exactly once" "$docs/scripts/check.sh"
-yq -i '.servers[].url |= sub("/exemplo$"; "") | .paths |= with_entries(.key |= sub("^/exemplo"; ""))' "$spec"
-"$docs/scripts/build-nav.sh" >/dev/null
-check "route without the prefix fails" "exactly once" "$docs/scripts/check.sh"
-cp "$work/published.yaml" "$spec"
-"$docs/scripts/build-nav.sh" >/dev/null
-
-yq -i '.paths["/v1/transfers"].post["x-kumi-error-codes"] += ["EXEMPLO-0999"]' "$docs/services/exemplo/openapi.yaml"
-check "route code missing from the catalog fails" "missing from x-kumi-errors" "$docs/scripts/check.sh"
-check "stale errors page fails" "errors.mdx is out of date" env CHECK=1 "$docs/scripts/build-nav.sh"
-cp "$work/allowed/openapi.yaml" "$docs/services/exemplo/openapi.yaml"
-"$docs/scripts/build-nav.sh" >/dev/null
-cp -R "$docs/services/exemplo" "$docs/services/outro"
-yq -i '.name = "outro"' "$docs/services/outro/service.yaml"
-check "stale navigation fails" "out of date" env CHECK=1 "$docs/scripts/build-nav.sh"
-"$docs/scripts/build-nav.sh" >/dev/null
-check "operationId repeated across services fails" "more than one service" "$docs/scripts/check.sh"
-yq -i '(.paths[][] | select(has("operationId")) | .operationId) |= "outro" + .' "$docs/services/outro/openapi.yaml"
-yq -i '(.["x-kumi-errors"][] | select(.code == "KUMI-0002") | .status) = 410' "$docs/services/outro/openapi.yaml"
-"$docs/scripts/build-nav.sh" >/dev/null
-check "same code with another status in another service fails" "different status or title" "$docs/scripts/check.sh"
+expect "service.yaml has the contract version" test "$(yq -r .version "$docs/services/exemplo/service.yaml")" = "$(yq -r .info.version "$v1")"
+expect "service.yaml has the last source" test "$(yq -r .source "$docs/services/exemplo/service.yaml")" = kumi-blocks/exemplo@ddddddd
+yq '.info.description += " Mais texto."' "$work/allowed/openapi.yaml" >"$work/described.yaml"
+check "description-only change passes" ok run_check "$work/described" "cat $work/described.yaml" "" "$work/allowed/openapi.yaml"
+expect "description-only change has no oasdiff changelog" test ! -s "$work/described/changelog.md"
+check "publish description-only change" ok publish 9999999 "$work/described"
+expect "description-only entry says so" grep -q "Só a descrição do contrato mudou" "$docs/services/exemplo/changelog.mdx"
+says "title change rewrites service.yaml only" "title or route prefix changed" publish eeeeeee "$work/described" exemplo "Outro título"
+expect "title change adds no entry" test "$(entries)" = 4
+expect "title change is in service.yaml" test "$(yq -r .title "$docs/services/exemplo/service.yaml")" = "Outro título"
+check "host-rooted prefix passes" ok publish fffffff "$work/first" raiz Raiz /
+expect "host-rooted prefix is kept" test "$(yq -r .route_prefix "$docs/services/raiz/service.yaml")" = /
+check "bad service name" "lowercase" publish 1111111 "$work/first" Exemplo
+check "prefix ending with a slash" "must be /" publish 1111111 "$work/first" exemplo Exemplo /exemplo/
+check "source without a sha" "owner/repo" env DOCS_DIR="$docs" SERVICE=exemplo TITLE=Exemplo ROUTE_PREFIX=/exemplo SOURCE=kumi-blocks/exemplo OUT_DIR="$work/first" "$here/publish.sh"
 
 if [ "$failures" -ne 0 ]; then
   echo "${failures} failure(s)"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exports the OpenAPI document a service serves, then checks it: drift against the committed contract, lint and
-# breaking changes against the last published version. Run by openapi-publish.yml and by hand (README of the
-# api-docs example). Every input comes from the environment:
+# breaking changes against the last published version. Run by openapi-publish.yml from the service checkout, and by
+# hand. Every input comes from the environment:
 #   SERVICE            name of the service in the docs repository (services/<SERVICE>/openapi.yaml)
 #   OPENAPI_EXPORT     shell command that prints the document the code serves on stdout (JSON or YAML)
 #   OPENAPI_CONTRACT   committed contract to compare against (design-first); empty skips the drift gate
@@ -83,7 +83,9 @@ if [ -n "$OPENAPI_PREVIOUS" ] && [ -s "$OPENAPI_PREVIOUS" ]; then
     touch "$OUT_DIR/breaking"
     status=1
   fi
-  "$OASDIFF" changelog "$OPENAPI_PREVIOUS" "$spec" -f markdown >"$OUT_DIR/changelog.md"
+  if [ "$("$OASDIFF" changelog "$OPENAPI_PREVIOUS" "$spec" -f json | jq 'length')" -gt 0 ]; then
+    "$OASDIFF" changelog "$OPENAPI_PREVIOUS" "$spec" -f markdown >"$OUT_DIR/changelog.md"
+  fi
   if [ -s "$OUT_DIR/changelog.md" ]; then
     { echo; cat "$OUT_DIR/changelog.md"; } >>"$summary"
   else
