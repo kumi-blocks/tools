@@ -1,3 +1,8 @@
+# This file
+
+Only commands, conventions and traps that the code does not show. What a component does, and why, goes in the README or
+in an ADR, never here. A new line here must name something an agent would get wrong without it.
+
 # Commands
 
 - `make lint test` at the root runs what CI runs. Both need network: `lint` fetches `actionlint` and the refs of `kumi-blocks/tools`, and `test` downloads the pinned `vacuum` and `oasdiff`.
