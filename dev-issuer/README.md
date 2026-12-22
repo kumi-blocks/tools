@@ -5,7 +5,7 @@ Emissor de tokens **só para rodar um serviço local**. Um ambiente no cluster c
 | Comando | O que faz |
 |---|---|
 | `dev-issuer serve` | serve `/.well-known/jwks.json`, `/.well-known/openid-configuration`, `POST /oauth2/token` e `/healthz` em `DEV_ISSUER_ADDR` (`:8085`) |
-| `dev-issuer mint --tid <uuid> --scope "<s1> <s2>"` | imprime um token; `--scope` repete ou aceita espaço/vírgula; `--ttl`, `--sub`, `--client-id`, `--iss`, `--aud` opcionais |
+| `dev-issuer mint --tid <uuid> --scope "<s1> <s2>"` | imprime um token; `--scope` repete ou aceita espaço/vírgula; `--caller` diz quem chama (claim `kumi_caller`: `app`, o padrão, `person`, `operator` ou `service:<nome>`); `--ttl`, `--sub`, `--client-id`, `--iss`, `--aud` opcionais |
 | `dev-issuer healthcheck` | usado pelo healthcheck do compose (a imagem não tem shell) |
 
 | Variável | Padrão |

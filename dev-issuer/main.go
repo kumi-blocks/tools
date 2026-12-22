@@ -33,6 +33,7 @@ const (
 	accessTokenType = "at+jwt"
 	tokenPath       = "/oauth2/token"
 	machineTokenTTL = time.Hour
+	callerApp       = "app"
 	jwksPath        = "/.well-known/jwks.json"
 )
 
@@ -116,6 +117,7 @@ type mintRequest struct {
 	scopes   []string
 	subject  string
 	clientID string
+	caller   string
 	ttl      time.Duration
 }
 
@@ -128,15 +130,16 @@ func (k signingKey) signToken(s settings, req mintRequest, now time.Time) (strin
 		return "", err
 	}
 	claims := map[string]any{
-		"iss":       s.issuer,
-		"aud":       s.audience,
-		"sub":       req.subject,
-		"client_id": req.clientID,
-		"tid":       req.tenantID,
-		"scope":     strings.Join(req.scopes, " "),
-		"iat":       now.Unix(),
-		"nbf":       now.Unix(),
-		"exp":       now.Add(req.ttl).Unix(),
+		"iss":         s.issuer,
+		"aud":         s.audience,
+		"sub":         req.subject,
+		"client_id":   req.clientID,
+		"kumi_caller": req.caller,
+		"tid":         req.tenantID,
+		"scope":       strings.Join(req.scopes, " "),
+		"iat":         now.Unix(),
+		"nbf":         now.Unix(),
+		"exp":         now.Add(req.ttl).Unix(),
 	}
 	return jwt.Signed(signer).Claims(claims).Serialize()
 }
@@ -148,6 +151,7 @@ func mint(s settings, args []string, out io.Writer) error {
 	fs.Var(&scopes, "scope", "scope to grant; repeat or separate with spaces or commas")
 	subject := fs.String("sub", "dev-user", "subject")
 	clientID := fs.String("client-id", "dev-cli", "client id")
+	caller := fs.String("caller", callerApp, "who calls (kumi_caller claim): person, app, operator or service:<name>")
 	ttl := fs.Duration("ttl", time.Hour, "token lifetime")
 	fs.StringVar(&s.issuer, "iss", s.issuer, "issuer")
 	fs.StringVar(&s.audience, "aud", s.audience, "audience")
@@ -157,7 +161,7 @@ func mint(s settings, args []string, out io.Writer) error {
 	if *tid == "" {
 		return errors.New("mint: --tid is required")
 	}
-	token, err := deriveKey(s.seed).signToken(s, mintRequest{tenantID: *tid, scopes: scopes, subject: *subject, clientID: *clientID, ttl: *ttl}, time.Now())
+	token, err := deriveKey(s.seed).signToken(s, mintRequest{tenantID: *tid, scopes: scopes, subject: *subject, clientID: *clientID, caller: *caller, ttl: *ttl}, time.Now())
 	if err != nil {
 		return err
 	}
@@ -217,7 +221,7 @@ func issueMachineToken(w http.ResponseWriter, r *http.Request, s settings, key s
 	if audience := r.PostForm.Get("audience"); audience != "" {
 		audienceSettings.audience = audience
 	}
-	req := mintRequest{tenantID: s.platformTenant, scopes: strings.Fields(r.PostForm.Get("scope")), subject: clientID, clientID: clientID, ttl: machineTokenTTL}
+	req := mintRequest{tenantID: s.platformTenant, scopes: strings.Fields(r.PostForm.Get("scope")), subject: clientID, clientID: clientID, caller: callerApp, ttl: machineTokenTTL}
 	token, err := key.signToken(audienceSettings, req, time.Now())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

@@ -119,6 +119,7 @@ func TestTokenEndpointIssuesPlatformMachineTokens(t *testing.T) {
 		TID      string `json:"tid"`
 		Scope    string `json:"scope"`
 		ClientID string `json:"client_id"`
+		Caller   string `json:"kumi_caller"`
 	}
 	if err := token.Claims(key.private.Public(), &claims); err != nil {
 		t.Fatal(err)
@@ -126,7 +127,7 @@ func TestTokenEndpointIssuesPlatformMachineTokens(t *testing.T) {
 	if token.Headers[0].KeyID != key.kid {
 		t.Fatalf("kid = %q", token.Headers[0].KeyID)
 	}
-	if claims.TID != defaultPlatform || claims.Scope != "kagi:tenants:apply" || claims.ClientID != "core-kura" || !claims.Audience.Contains("kagi") {
+	if claims.TID != defaultPlatform || claims.Scope != "kagi:tenants:apply" || claims.ClientID != "core-kura" || claims.Caller != callerApp || !claims.Audience.Contains("kagi") {
 		t.Fatalf("claims = %+v", claims)
 	}
 }
