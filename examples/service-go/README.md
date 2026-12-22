@@ -4,7 +4,7 @@ Serviço mínimo que mostra o padrão: o OpenAPI é **gerado do código Go** com
 
 | Arquivo | O que mostra |
 |---|---|
-| `internal/httpapi/api.go` | `NewConfig` (padrão de todo serviço: OpenAPI 3.1, sem as rotas `/docs`, `/openapi` e `/schemas` do huma, sem `$schema` nos bodies) e `NewAPI` (cada operação com escopo em `Security`, `x-kumi-surface` e os erros declarados com `apierr.Declare`) |
+| `internal/httpapi/api.go` | `NewConfig` (padrão de todo serviço: OpenAPI 3.1, sem as rotas `/docs`, `/openapi` e `/schemas` do huma, sem `$schema` nos bodies), o bloco `x-kumi-scopes` com quem pode chamar cada escopo e em qual tenant (sem ele o `kumi-auth` não sobe, ADR 42) e `NewAPI` (cada operação com escopo em `Security`, `x-kumi-surface` e os erros declarados com `apierr.Declare`) |
 | `internal/httpapi/router.go` | a política da `kumi-auth` montada do spec gerado (`auth.NewRoutePolicyFromOpenAPI(ExportSpec(), "bearerAuth")`), o `authMux` que põe a cadeia de auth em cada rota que o huma registra e o Swagger UI do `kumi-openapi` (`apidocs`) em `/v1/docs` (`public`, `protected` ou `off`) |
 | `internal/errcodes` | o catálogo do produto em Go (`errs.Define`), no lugar do `api/errors.yaml` |
 | `internal/httpapi/contract_test.go` | o teste de contrato (ver abaixo) |

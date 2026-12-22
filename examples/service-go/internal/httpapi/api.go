@@ -9,6 +9,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
 	"github.com/kumi-blocks/tools/examples/service-go/internal/errcodes"
@@ -17,7 +18,32 @@ import (
 const (
 	SecurityScheme = "bearerAuth"
 	surfaceKey     = "x-kumi-surface"
+	scopesKey      = "x-kumi-scopes"
 )
+
+// Scope is a scope of the service: its access rule, which kumi-auth enforces and Kagi grants by, and the words the
+// console shows it with (ADR 32 and 42).
+type Scope struct {
+	auth.Scope `yaml:",inline"`
+
+	Description string            `json:"description" yaml:"description"`
+	Label       map[string]string `json:"label" yaml:"label"`
+}
+
+type scopeBlock struct {
+	Module string  `json:"module" yaml:"module"`
+	Scopes []Scope `json:"scopes" yaml:"scopes"`
+}
+
+func listScopes() scopeBlock {
+	tenantCallers := []auth.Caller{auth.CallerPerson, auth.CallerApp}
+	return scopeBlock{Module: "exemplo", Scopes: []Scope{
+		{Scope: auth.Scope{Name: "exemplo:accounts:read", Callers: tenantCallers, Tenant: auth.ReachOwn},
+			Description: "Read accounts and their balance", Label: map[string]string{"en": "Accounts", "pt": "Contas"}},
+		{Scope: auth.Scope{Name: "exemplo:transfers:write", Callers: tenantCallers, Tenant: auth.ReachOwn},
+			Description: "Move money between accounts", Label: map[string]string{"en": "Transfers", "pt": "Transferências"}},
+	}}
+}
 
 // Accounts is what the handlers need from the domain; the example keeps it in memory.
 type Accounts interface {
@@ -53,7 +79,8 @@ type TransferOutput struct {
 }
 
 // NewConfig is the huma configuration of every Kumi service: OpenAPI 3.1, no docs, spec or schema routes of huma
-// (kumi-openapi apidocs serves them, embedded), no $schema link added to bodies, and the bearer scheme kumi-auth reads.
+// (kumi-openapi apidocs serves them, embedded), no $schema link added to bodies, the bearer scheme kumi-auth reads and
+// who may call each scope, without which kumi-auth does not start.
 func NewConfig() huma.Config {
 	config := huma.DefaultConfig("Kumi Exemplo API", "1.0.0")
 	config.Info.Description = "Example of a Kumi service written code-first with huma."
@@ -67,6 +94,7 @@ func NewConfig() huma.Config {
 		{Name: "Accounts", Description: "Accounts and balances."},
 		{Name: "Transfers", Description: "Money between accounts."},
 	}
+	config.Extensions = map[string]any{scopesKey: listScopes()}
 	config.DocsPath = ""
 	config.OpenAPIPath = ""
 	config.SchemasPath = ""

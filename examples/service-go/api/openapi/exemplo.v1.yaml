@@ -611,3 +611,24 @@ x-kumi-errors:
     name: unavailable
     status: 503
     title: Service unavailable
+x-kumi-scopes:
+  module: exemplo
+  scopes:
+    - name: exemplo:accounts:read
+      callers:
+        - person
+        - app
+      tenant: own
+      description: Read accounts and their balance
+      label:
+        en: Accounts
+        pt: Contas
+    - name: exemplo:transfers:write
+      callers:
+        - person
+        - app
+      tenant: own
+      description: Move money between accounts
+      label:
+        en: Transfers
+        pt: Transferências
