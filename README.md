@@ -1,4 +1,4 @@
-# kumi-tools
+# Tools
 
 Ferramentas de desenvolvimento e de entrega da Kumi num repositório só. Serve a todos os módulos: os serviços (Kagi, Kanri, Kura, Nagare, Kiroku e Mado), as `libs`, o `kumi-helm` e o `kumi-gitops`. Nada daqui roda no ambiente do cliente.
 
