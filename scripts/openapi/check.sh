@@ -7,6 +7,7 @@
 #   OPENAPI_CONTRACT   committed contract to compare against (design-first); empty skips the drift gate
 #   OPENAPI_PREVIOUS   last published document; missing or empty means first publication
 #   ALLOW_BREAKING     true lets a breaking change through (major release); default false
+#   ACCESS_COMPARE     access-compare of kumi-auth, which tells how who may call each route changes; empty skips it
 #   VACUUM, OASDIFF    binaries; VACUUM_RULESET is the vacuum ruleset
 #   OUT_DIR            where results go (default .openapi-out)
 set -euo pipefail
@@ -18,6 +19,7 @@ set -euo pipefail
 : "${VACUUM_RULESET:?VACUUM_RULESET is required}"
 OPENAPI_CONTRACT="${OPENAPI_CONTRACT:-}"
 OPENAPI_PREVIOUS="${OPENAPI_PREVIOUS:-}"
+ACCESS_COMPARE="${ACCESS_COMPARE:-}"
 ALLOW_BREAKING="${ALLOW_BREAKING:-false}"
 OUT_DIR="${OUT_DIR:-.openapi-out}"
 
@@ -93,6 +95,24 @@ if [ -n "$OPENAPI_PREVIOUS" ] && [ -s "$OPENAPI_PREVIOUS" ]; then
   fi
 else
   echo "- previous version: none, first publication" >>"$summary"
+fi
+
+if [ -n "$ACCESS_COMPARE" ] && [ "$(yq '[.["x-kumi-scopes"].scopes[] | select(has("callers"))] | length' "$spec")" -gt 0 ]; then
+  echo "openapi: who may call each route"
+  if ! "$ACCESS_COMPARE" "${OPENAPI_PREVIOUS:-/dev/null}" "$spec" >"$OUT_DIR/access.txt"; then
+    echo "- access: **the contract does not say who may call each route**" >>"$summary"
+    status=1
+  elif [ ! -s "$OUT_DIR/access.txt" ]; then
+    echo "- access: nobody gains or loses access" >>"$summary"
+  else
+    if grep -q '^+ ' "$OUT_DIR/access.txt"; then
+      touch "$OUT_DIR/access-widened"
+      echo "- access: **widens**; the owner of the access must approve the docs pull request" >>"$summary"
+    else
+      echo "- access: narrows" >>"$summary"
+    fi
+    { echo; echo "### Who may call"; echo; echo '```diff'; cat "$OUT_DIR/access.txt"; echo '```'; } >>"$summary"
+  fi
 fi
 
 cat "$summary"

@@ -3,6 +3,8 @@
 # org: main moves only by a merge-commit pull request that passed `release / version`, develop and main are never
 # deleted or force-pushed, and a published tag is never moved or deleted. Safe to rerun: a ruleset with the same
 # name is updated. DRY_RUN=1 prints the payloads.
+# ACCESS_REVIEW=1 also makes the status access-review required on develop of kumi-api-docs, so a contract that widens an
+# access does not merge without the owner of the access (ADR 42). It also ends direct pushes to that branch.
 set -euo pipefail
 
 ORG="${ORG:-kumi-blocks}"
@@ -22,6 +24,13 @@ ruleset_develop() {
   jq -n '{name: "develop: no deletion or force push", target: "branch", enforcement: "active", bypass_actors: [],
     conditions: {ref_name: {include: ["refs/heads/develop"], exclude: []}},
     rules: [{type: "deletion"}, {type: "non_fast_forward"}]}'
+}
+
+ruleset_access_review() {
+  jq -n '{name: "develop: a wider access needs its owner", target: "branch", enforcement: "active", bypass_actors: [],
+    conditions: {ref_name: {include: ["refs/heads/develop"], exclude: []}},
+    rules: [{type: "required_status_checks", parameters: {strict_required_status_checks_policy: false,
+      required_status_checks: [{context: "access-review"}]}}]}'
 }
 
 ruleset_tags() {
@@ -60,4 +69,7 @@ for repo in "${repos[@]}"; do
   for payload in "$(ruleset_main)" "$(ruleset_develop)" "$(ruleset_tags)"; do
     apply_ruleset "$repo" "$payload"
   done
+  if [ -n "${ACCESS_REVIEW:-}" ] && [ "$repo" = kumi-api-docs ]; then
+    apply_ruleset "$repo" "$(ruleset_access_review)"
+  fi
 done

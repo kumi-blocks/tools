@@ -73,6 +73,20 @@ expect "allowed breaking change is flagged" test -f "$work/allowed/breaking"
 check "export that is not OpenAPI 3 fails" "OpenAPI 3" run_check "$work/bad" "echo swagger: 2.0"
 check "export command that fails stops" "" run_check "$work/fail" "exit 3"
 
+cat >"$work/access-compare" <<'EOF'
+#!/usr/bin/env bash
+[ "$(yq '.["x-kumi-scopes"].scopes | length' "$1")" = "$(yq '.["x-kumi-scopes"].scopes | length' "$2")" ] || echo "+ GET /v1/accounts: app may call it now"
+EOF
+chmod +x "$work/access-compare"
+yq '.["x-kumi-scopes"] = {"module": "exemplo", "scopes": [{"name": "exemplo:accounts:read", "callers": ["person"], "tenant": "own"}]}' "$v1" >"$work/callers.yaml"
+export ACCESS_COMPARE="$work/access-compare"
+check "access that widens passes the check" ok run_check "$work/widened" "cat $work/callers.yaml" "" "$v1"
+expect "access that widens is flagged for the review" test -f "$work/widened/access-widened"
+expect "access that widens is in the summary" grep -q "+ GET /v1/accounts: app may call it now" "$work/widened/summary.md"
+check "same access passes" ok run_check "$work/same-access" "cat $work/callers.yaml" "" "$work/callers.yaml"
+expect "same access asks for no review" test ! -f "$work/same-access/access-widened"
+unset ACCESS_COMPARE
+
 docs="$work/docs"
 mkdir -p "$docs"
 publish() {

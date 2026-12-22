@@ -49,7 +49,7 @@ Os workflows de `.github/workflows` são chamados pelo `ci.yml` de cada reposit�
 | `go-ci.yml` | job `check` (lint e testes de unidade no mesmo runner, com cache de módulos, build e golangci-lint) e `integration` (alvos com Docker, em matriz) |
 | `helm-ci.yml` | lint e testes dos charts |
 | `cd.yml` | publica os snapshots quando o repositório que chama dispara: a imagem `:<sha>` e `:develop` e, com `go-modules`, a tag `<pasta>/vX.Y.Z-snapshot.N` de cada módulo Go aninhado; a gravação no `kumi-gitops` e a espera do Argo CD são opcionais |
-| `openapi-publish.yml` | exporta o OpenAPI que o binário serve; confere drift contra o contrato, vacuum e oasdiff contra a versão publicada em `kumi-blocks/kumi-api-docs`. No PR só confere; no push na `develop`, quando o contrato mudou, abre ou atualiza o PR `openapi/<serviço>` no repositório de docs (ADR 10 e 38; exemplos em `examples/`) |
+| `openapi-publish.yml` | exporta o OpenAPI que o binário serve; confere drift contra o contrato, vacuum e oasdiff contra a versão publicada em `kumi-blocks/kumi-api-docs`. No PR só confere; no push na `develop`, quando o contrato mudou, abre ou atualiza o PR `openapi/<serviço>` no repositório de docs (ADR 10 e 38; exemplos em `examples/`). Mostra quem ganha ou perde acesso a cada rota; quando alguém ganha, o PR de docs leva a etiqueta `access-widened`, sai do auto-merge e espera a aprovação do dono do acesso (ADR 42) |
 | `release-pipeline.yml` | release por PR `develop` → `main` com `Release X.Y.Z` no título: valida, cria tags e a release do GitHub, publica os artefatos (seção [Release](#release)) |
 
 ### Regra de merge

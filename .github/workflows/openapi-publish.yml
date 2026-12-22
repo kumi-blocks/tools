@@ -7,6 +7,8 @@ name: openapi-publish
 # services/<service>/openapi.yaml, service.yaml and the changelog entry, only when the contract or its metadata changed,
 # and closes that pull request when the branch serves the published contract again (ADR 38). A run whose commit is no
 # longer the head of publish-branch leaves the publication to the newer run.
+# When somebody gains access to a route (ADR 42), the summary says so, and the docs pull request gets the label
+# access-widened and no auto-merge: the docs repository asks for the approval of the owner of the access.
 # The caller listens to pull_request and push on develop (see examples/service-go).
 # Scripts: scripts/openapi/check.sh and publish.sh, from kumi-blocks/tools at tools-ref.
 
@@ -44,7 +46,7 @@ on:
         type: string
         default: "21"
       libs-ref:
-        description: ref of kumi-blocks/libs checked out next to the service, for the replace directives of go.mod; empty skips it
+        description: ref of kumi-blocks/libs checked out next to the service, for the replace directives of go.mod and the comparison of who may call; empty skips both
         type: string
         default: develop
       allow-breaking:
@@ -199,7 +201,13 @@ jobs:
             echo "OASDIFF=$bin/oasdiff"
             echo "VACUUM_RULESET=$PWD/config/vacuum.yaml"
           } >>"$GITHUB_ENV"
-      - name: Export, drift, lint and breaking changes
+      - name: Build the comparison of who may call
+        if: inputs.libs-ref != ''
+        working-directory: libs/kumi-auth/go
+        run: |
+          go build -o "$RUNNER_TEMP/access-compare" ./cmd/access-compare
+          echo "ACCESS_COMPARE=$RUNNER_TEMP/access-compare" >>"$GITHUB_ENV"
+      - name: Export, drift, lint, breaking changes and access
         working-directory: service
         env:
           SERVICE: ${{ inputs.service }}
@@ -221,6 +229,8 @@ jobs:
             ${{ env.OUT_DIR }}/changelog.md
             ${{ env.OUT_DIR }}/breaking.md
             ${{ env.OUT_DIR }}/breaking
+            ${{ env.OUT_DIR }}/access.txt
+            ${{ env.OUT_DIR }}/access-widened
             ${{ env.OUT_DIR }}/lint.txt
             ${{ env.OUT_DIR }}/summary.md
           if-no-files-found: ignore
@@ -313,17 +323,28 @@ jobs:
           git config user.name "kumi-docs[bot]"
           git config user.email "kumi-docs[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add -A "services/${SERVICE}" docs.json erros.mdx
+          git add -A
           title="docs: ${SERVICE} at ${SOURCE_REPO}@${SHA:0:12}"
           git commit -qm "$title" -m "OpenAPI served by ${SOURCE_REPO} at ${SHA}." -m "Run: ${RUN_URL}"
           git push --force origin "$branch"
           body="$(cat "${OUT_DIR}/summary.md")"$'\n\n'"Aberto pelo \`openapi-publish\` em ${RUN_URL}. O branch é refeito a partir da \`${DOCS_BRANCH}\` a cada merge no serviço, então este PR sempre traz o contrato mais recente."
-          if url="$(gh pr view "$branch" --json url,state -q 'select(.state == "OPEN") | .url' 2>/dev/null)" && [ -n "$url" ]; then
-            gh pr edit "$branch" --title "$title" --body "$body" >/dev/null
-          else
-            url="$(gh pr create --base "$DOCS_BRANCH" --head "$branch" --title "$title" --body "$body")"
+          labels=()
+          if [ -f "${OUT_DIR}/access-widened" ]; then
+            gh label create access-widened --color B60205 --description "Alguém ganha acesso: pede a aprovação do dono do acesso" --force
+            labels=(--label access-widened)
           fi
-          if [ "$AUTO_MERGE" = "true" ] && ! gh pr merge "$url" --auto --merge; then
+          if url="$(gh pr view "$branch" --json url,state -q 'select(.state == "OPEN") | .url' 2>/dev/null)" && [ -n "$url" ]; then
+            gh pr edit "$branch" --title "$title" --body "$body" "${labels[@]/#--label/--add-label}" >/dev/null
+            if [ "${#labels[@]}" -eq 0 ] && [ "$(gh pr view "$url" --json labels -q 'any(.labels[]; .name == "access-widened")')" = true ]; then
+              gh pr edit "$url" --remove-label access-widened >/dev/null
+            fi
+          else
+            url="$(gh pr create --base "$DOCS_BRANCH" --head "$branch" --title "$title" --body "$body" "${labels[@]}")"
+          fi
+          if [ "${#labels[@]}" -gt 0 ]; then
+            echo "::warning::who may call ${SERVICE} widens: the owner of the access must approve ${url}"
+            if [ -n "$(gh pr view "$url" --json autoMergeRequest -q '.autoMergeRequest // empty')" ]; then gh pr merge "$url" --disable-auto; fi
+          elif [ "$AUTO_MERGE" = "true" ] && ! gh pr merge "$url" --auto --merge; then
             echo "::warning::auto-merge is not available on ${url}: it needs auto-merge allowed and a required check on ${DOCS_BRANCH}; the pull request stays open"
           fi
           echo "url=${url}" >>"$GITHUB_OUTPUT"
