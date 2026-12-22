@@ -9,33 +9,29 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-license/go/license"
-	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
+	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
 )
 
-const usage = `kumi-license: internal tool to issue Kumi licenses and the BYOC tenants file (ADR 22)
+const usage = `kumi-license: internal tool to sign Kumi licenses (ADR 22, ADR 39)
 
-  kumi-license issue -customer acme -deployment-id acme-prod -products kura,nagare -expires-at 2027-12-31T00:00:00Z
-      [-not-before RFC3339] [-warn-days 30] [-plugins a,b] [-license-id id] [-out license.jwt] KEY
-  kumi-license issue-byoc -tenant-id <uuid> [-tenant-status active] -out-dir <dir> <the license flags of issue> KEY
-  kumi-license write-tenants -tenant-id <uuid> -products kura,nagare [-tenant-status suspended] -out tenants.json
+  kumi-license sign -draft draft.zip [-out license.jwt] KEY
+  kumi-license issue -customer acme -deployment-id acme-prod -products kura -expires-at 2027-12-31T00:00:00Z
+      [-tenants-file tenants.json] [-not-before RFC3339] [-warn-days 30] [-license-id id] [-out license.jwt] KEY
   kumi-license public-key KEY [-ensure-ring]
-  kumi-license verify -file license.jwt [-trusted-keys keys.json] [-at RFC3339]
+  kumi-license verify -file license.jwt [-tenants-file tenants.json] [-trusted-keys keys.json] [-at RFC3339]
+
+sign takes the draft Kanri hands out (GET /kanri/v1/tenants/{id}/licenses/draft). issue is for a license without a
+contract in Kanri, such as development.
 
 KEY is -key-stdin (a PEM EC P-256 private key read from standard input) or the kumi-keys port
 (KEYS_PROVIDER and its variables, ring LICENSE_SIGNING_RING, default kumi-license; -kid picks
 a version of the ring, default the newest).
 `
-
-const (
-	licenseFileName = "license.jwt"
-	tenantsFileName = "tenants.json"
-)
 
 var errUsage = errors.New(strings.TrimSpace(usage))
 
@@ -52,22 +48,10 @@ type licenseFlags struct {
 	customer   string
 	deployment string
 	products   string
-	plugins    string
+	tenants    string
 	notBefore  string
 	expiresAt  string
 	warnDays   int
-}
-
-type byocSummary struct {
-	LicenseID    string    `json:"license_id"`
-	TenantID     string    `json:"tenant_id"`
-	KeyID        string    `json:"kid"`
-	Customer     string    `json:"customer"`
-	DeploymentID string    `json:"deployment_id"`
-	Products     []string  `json:"products"`
-	NotBefore    time.Time `json:"not_before"`
-	ExpiresAt    time.Time `json:"expires_at"`
-	Files        []string  `json:"files"`
 }
 
 func main() {
@@ -89,12 +73,10 @@ func (c command) run(ctx context.Context, args []string) error {
 		return errUsage
 	}
 	switch args[0] {
+	case "sign":
+		return c.runSign(ctx, args[1:])
 	case "issue":
 		return c.runIssue(ctx, args[1:])
-	case "issue-byoc":
-		return c.runIssueBYOC(ctx, args[1:])
-	case "write-tenants":
-		return c.runWriteTenants(args[1:])
 	case "public-key":
 		return c.runPublicKey(ctx, args[1:])
 	case "verify":
@@ -102,6 +84,24 @@ func (c command) run(ctx context.Context, args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q: %w", args[0], errUsage)
 	}
+}
+
+func (c command) runSign(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("sign", flag.ContinueOnError)
+	draft := fs.String("draft", "", "draft zip from Kanri")
+	kf := registerKeyFlags(fs)
+	output := fs.String("out", "", "output file (default: stdout)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *draft == "" {
+		return errors.New("-draft is required")
+	}
+	l, err := readDraft(*draft)
+	if err != nil {
+		return err
+	}
+	return c.signLicense(ctx, l, kf, *output)
 }
 
 func (c command) runIssue(ctx context.Context, args []string) error {
@@ -116,6 +116,10 @@ func (c command) runIssue(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	return c.signLicense(ctx, l, kf, *output)
+}
+
+func (c command) signLicense(ctx context.Context, l license.License, kf *keyFlags, output string) error {
 	signer, err := c.openSigner(ctx, kf)
 	if err != nil {
 		return err
@@ -124,91 +128,16 @@ func (c command) runIssue(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *output == "" {
+	if output == "" {
 		_, err = c.out.Write(raw)
-		return err
+	} else {
+		err = os.WriteFile(output, raw, 0o600)
 	}
-	if err := os.WriteFile(*output, raw, 0o600); err != nil {
-		return err
-	}
-	c.logger.InfoContext(ctx, "license issued", "license_id", l.ID, "kid", signer.KeyID(), "file", *output)
-	return nil
-}
-
-func (c command) runIssueBYOC(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("issue-byoc", flag.ContinueOnError)
-	lf := registerLicenseFlags(fs)
-	kf := registerKeyFlags(fs)
-	tenantID := fs.String("tenant-id", "", "tenant id, the same on every renewal")
-	status := fs.String("tenant-status", string(tenancy.StatusActive), "tenant status")
-	outDir := fs.String("out-dir", "", "directory for license.jwt and tenants.json")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *outDir == "" {
-		return errors.New("-out-dir is required")
-	}
-	now := c.now()
-	l, err := lf.buildLicense(now)
 	if err != nil {
 		return err
 	}
-	record, err := buildRecord(*tenantID, *status, l.Products, now)
-	if err != nil {
-		return err
-	}
-	signer, err := c.openSigner(ctx, kf)
-	if err != nil {
-		return err
-	}
-	raw, err := license.Issue(ctx, signer, l)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(*outDir, 0o700); err != nil {
-		return err
-	}
-	licensePath, tenantsPath := filepath.Join(*outDir, licenseFileName), filepath.Join(*outDir, tenantsFileName)
-	if err := writeNewFile(licensePath, raw); err != nil {
-		return err
-	}
-	if err := writeTenantsFile(tenantsPath, record); err != nil {
-		return err
-	}
-	c.logger.InfoContext(ctx, "byoc package issued", "license_id", l.ID, "tenant_id", record.TenantID.String(), "kid", signer.KeyID(), "dir", *outDir)
-	return c.writeJSON(byocSummary{
-		LicenseID:    l.ID,
-		TenantID:     record.TenantID.String(),
-		KeyID:        signer.KeyID(),
-		Customer:     l.Customer,
-		DeploymentID: l.DeploymentID,
-		Products:     l.Products,
-		NotBefore:    l.NotBefore,
-		ExpiresAt:    l.ExpiresAt,
-		Files:        []string{licensePath, tenantsPath},
-	})
-}
-
-func (c command) runWriteTenants(args []string) error {
-	fs := flag.NewFlagSet("write-tenants", flag.ContinueOnError)
-	tenantID := fs.String("tenant-id", "", "tenant id")
-	products := fs.String("products", "", "comma-separated products, the same as the license")
-	status := fs.String("tenant-status", string(tenancy.StatusActive), "tenant status")
-	output := fs.String("out", "", "output file")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *output == "" {
-		return errors.New("-out is required")
-	}
-	record, err := buildRecord(*tenantID, *status, splitList(*products), c.now())
-	if err != nil {
-		return err
-	}
-	if err := writeTenantsFile(*output, record); err != nil {
-		return err
-	}
-	c.logger.Info("tenants file written", "tenant_id", record.TenantID.String(), "status", string(record.Status), "file", *output)
+	c.logger.InfoContext(ctx, "license signed", "license_id", l.ID, "customer", l.Customer, "products", l.Products,
+		"not_before", l.NotBefore, "expires_at", l.ExpiresAt, "registry_sha256", l.RegistrySHA256, "kid", signer.KeyID(), "file", output)
 	return nil
 }
 
@@ -233,6 +162,7 @@ func (c command) runPublicKey(ctx context.Context, args []string) error {
 func (c command) runVerify(args []string) error {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	file := fs.String("file", "", "license file")
+	tenantsFile := fs.String("tenants-file", "", "tenants file delivered with the license")
 	trusted := fs.String("trusted-keys", "", "trusted keys JSON (default: the keys embedded in kumi-license)")
 	at := fs.String("at", "", "RFC3339 instant to check the dates at (default: now)")
 	if err := fs.Parse(args); err != nil {
@@ -264,7 +194,24 @@ func (c command) runVerify(args []string) error {
 	case !moment.Before(l.ExpiresAt):
 		return fmt.Errorf("license %s expired at %s", l.ID, l.ExpiresAt.Format(time.RFC3339))
 	}
+	if err := c.verifyTenantsFile(l, *tenantsFile); err != nil {
+		return err
+	}
 	return c.writeJSON(l)
+}
+
+func (c command) verifyTenantsFile(l license.License, path string) error {
+	if path == "" {
+		if l.RegistrySHA256 != "" {
+			c.logger.Warn("the license has a tenants file and it was not checked, pass -tenants-file", "license_id", l.ID)
+		}
+		return nil
+	}
+	tenants, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return checkPair(l, tenants)
 }
 
 func (c command) writeJSON(v any) error {
@@ -279,7 +226,7 @@ func registerLicenseFlags(fs *flag.FlagSet) *licenseFlags {
 	fs.StringVar(&lf.customer, "customer", "", "customer name")
 	fs.StringVar(&lf.deployment, "deployment-id", "", "deployment id")
 	fs.StringVar(&lf.products, "products", "", "comma-separated products")
-	fs.StringVar(&lf.plugins, "plugins", "", "comma-separated plugins")
+	fs.StringVar(&lf.tenants, "tenants-file", "", "tenants file the license is for, where TENANCY_FEED=file")
 	fs.StringVar(&lf.notBefore, "not-before", "", "RFC3339 start (default: now)")
 	fs.StringVar(&lf.expiresAt, "expires-at", "", "RFC3339 expiry")
 	fs.IntVar(&lf.warnDays, "warn-days", license.DefaultWarnDays, "days of warning before expiry")
@@ -292,14 +239,18 @@ func (lf *licenseFlags) buildLicense(now time.Time) (license.License, error) {
 		Customer:     lf.customer,
 		DeploymentID: lf.deployment,
 		Products:     splitList(lf.products),
-		Plugins:      splitList(lf.plugins),
 		WarnDays:     lf.warnDays,
 	}
 	if l.ID == "" {
 		l.ID = ids.NewV7().String()
 	}
 	var err error
-	if l.NotBefore, err = parseTime(lf.notBefore, now); err != nil {
+	if lf.tenants != "" {
+		if l.RegistrySHA256, err = hashTenantsFile(lf.tenants); err != nil {
+			return license.License{}, fmt.Errorf("-tenants-file: %w", err)
+		}
+	}
+	if l.NotBefore, err = parseTime(lf.notBefore, now.Truncate(time.Second)); err != nil {
 		return license.License{}, fmt.Errorf("-not-before: %w", err)
 	}
 	if l.ExpiresAt, err = parseTime(lf.expiresAt, time.Time{}); err != nil {
@@ -322,16 +273,15 @@ func loadTrustedKeys(path string) (license.TrustedKeys, error) {
 	return license.ParseTrustedKeys(raw)
 }
 
-func writeNewFile(path string, content []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+func hashTenantsFile(path string) (string, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if _, err := f.Write(content); err != nil {
-		_ = f.Close()
-		return err
+	if _, err := registry.ParseFile(raw); err != nil {
+		return "", err
 	}
-	return f.Close()
+	return license.HashRegistry(raw), nil
 }
 
 func splitList(s string) []string {

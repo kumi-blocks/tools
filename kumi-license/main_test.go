@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -14,7 +15,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +34,8 @@ var (
 	notBefore = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	expiresAt = time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC)
 )
+
+const licenseFileName = "license.jwt"
 
 type harness struct {
 	env  map[string]string
@@ -102,12 +104,79 @@ func (h *harness) trustOwnKey(t *testing.T) string {
 	return writeTrustedKeys(t, strings.TrimSpace(h.mustRun(t, "public-key", "-key-stdin")))
 }
 
-func (h *harness) issueBYOC(t *testing.T, expiry time.Time) string {
+func buildTenantsFile(t *testing.T, version int64) []byte {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "acme-prod")
-	h.mustRun(t, "issue-byoc", "-key-stdin", "-customer", "acme", "-deployment-id", "acme-prod", "-tenant-id", tenantID,
-		"-products", "kura, nagare", "-not-before", notBefore.Format(time.RFC3339), "-expires-at", expiry.Format(time.RFC3339), "-out-dir", dir)
-	return dir
+	id, err := ids.Parse(tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := registry.EncodeFile([]registry.Record{{
+		TenantID: id, Version: version, Status: tenancy.StatusActive,
+		Products:   map[string]tenancy.Entitlement{"kura": {}},
+		Extensions: map[string]registry.Extension{"kiroku": {AlwaysOn: true}, "nagare": {AlwaysOn: true}},
+		UpdatedAt:  issuedAt,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func buildClaims(expiry time.Time, tenants []byte) license.License {
+	l := license.License{
+		ID: "0190-draft", Customer: "acme", DeploymentID: tenantID, Products: []string{"kura"},
+		NotBefore: notBefore, ExpiresAt: expiry, WarnDays: 60,
+	}
+	if tenants != nil {
+		l.RegistrySHA256 = license.HashRegistry(tenants)
+	}
+	return l
+}
+
+func writeFile(t *testing.T, name string, content []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func writeDraft(t *testing.T, files map[string][]byte) string {
+	t.Helper()
+	var buf bytes.Buffer
+	archive := zip.NewWriter(&buf)
+	for name, content := range files {
+		w, err := archive.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return writeFile(t, "draft.zip", buf.Bytes())
+}
+
+func encodeClaims(t *testing.T, l license.License) []byte {
+	t.Helper()
+	raw, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func (h *harness) signDraft(t *testing.T, expiry time.Time) (licensePath, tenantsPath string) {
+	t.Helper()
+	tenants := buildTenantsFile(t, 7)
+	draft := writeDraft(t, map[string][]byte{claimsFileName: encodeClaims(t, buildClaims(expiry, tenants)), tenantsFileName: tenants})
+	licensePath = filepath.Join(t.TempDir(), licenseFileName)
+	h.mustRun(t, "sign", "-draft", draft, "-out", licensePath, "-key-stdin")
+	return licensePath, writeFile(t, tenantsFileName, tenants)
 }
 
 func startChecker(t *testing.T, trustedPath, licensePath string, now time.Time) (*license.Checker, error) {
@@ -124,83 +193,115 @@ func startChecker(t *testing.T, trustedPath, licensePath string, now time.Time) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := license.Config{File: licensePath, Product: "nagare", DeploymentID: "acme-prod", CheckEvery: time.Hour}
+	cfg := license.Config{File: licensePath, Product: "kura", CheckEvery: time.Hour}
 	return license.NewChecker(cfg, verifier, slog.New(slog.DiscardHandler), license.WithClock(clock.NewFake(now)))
 }
 
-func TestBYOCPackageIsAcceptedByTheProducts(t *testing.T) {
+func TestTheSignedDraftIsAcceptedByTheProducts(t *testing.T) {
 	for _, pkcs8 := range []bool{false, true} {
 		h := newHarness(buildPEMKey(t, pkcs8))
 		trusted := h.trustOwnKey(t)
 
-		dir := h.issueBYOC(t, expiresAt)
+		licensePath, tenantsPath := h.signDraft(t, expiresAt)
 
-		checker, err := startChecker(t, trusted, filepath.Join(dir, licenseFileName), notBefore.Add(24*time.Hour))
+		h.mustRun(t, "verify", "-file", licensePath, "-tenants-file", tenantsPath, "-trusted-keys", trusted, "-at", notBefore.Format(time.RFC3339))
+		checker, err := startChecker(t, trusted, licensePath, notBefore.Add(24*time.Hour))
 		if err != nil {
 			t.Fatal(err)
 		}
-		status := checker.ReadStatus()
-		if status.State != license.StateActive || status.License.Customer != "acme" || !status.License.Covers("kura") {
-			t.Fatalf("status = %+v", status)
+		if modeErr := checker.RequireRegistryMode(true); modeErr != nil {
+			t.Fatal(modeErr)
 		}
-		if activeErr := checker.RequireActive(context.Background()); activeErr != nil {
-			t.Fatal(activeErr)
-		}
-
 		reg := registry.New()
-		if _, feedErr := registry.NewFileFeed(registry.FileConfig{Path: filepath.Join(dir, tenantsFileName)}, reg); feedErr != nil {
+		if _, feedErr := registry.NewFileFeed(registry.FileConfig{Path: tenantsPath, Verify: checker.VerifyRegistry}, reg); feedErr != nil {
 			t.Fatal(feedErr)
 		}
-		id, err := ids.Parse(tenantID)
+		if tenants := reg.ListTenants(); len(tenants) != 1 || tenants[0].ID.String() != tenantID || tenants[0].Kind != tenancy.KindSaaS {
+			t.Fatalf("tenants = %+v", tenants)
+		}
+		status := checker.ReadStatus()
+		if want := buildClaims(expiresAt, buildTenantsFile(t, 7)); !bytes.Equal(encodeClaims(t, status.License), encodeClaims(t, want)) {
+			t.Fatalf("license = %+v, want the claims of the draft", status.License)
+		}
+		info, err := os.Stat(licensePath)
 		if err != nil {
 			t.Fatal(err)
 		}
-		rec, ok := reg.Lookup(id)
-		if !ok || rec.Status != tenancy.StatusActive || len(rec.Products) != 2 || rec.Version != issuedAt.Unix() {
-			t.Fatalf("record = %+v, found %v", rec, ok)
-		}
-		if _, ok := rec.Products["nagare"]; !ok {
-			t.Fatalf("products = %v", rec.Products)
+		if info.Mode().Perm() != 0o600 || strings.Contains(h.logs.String(), "PRIVATE KEY") || !strings.Contains(h.logs.String(), "license signed") {
+			t.Fatalf("mode = %v, logs = %q", info.Mode().Perm(), h.logs)
 		}
 	}
 }
 
-func TestIssueBYOCPrintsTheSummaryAndLogsNoKey(t *testing.T) {
+func TestSignTakesTheDraftOfOurOwnSaaSWithoutTenants(t *testing.T) {
 	h := newHarness(buildPEMKey(t, true))
-	dir := filepath.Join(t.TempDir(), "pkg")
+	trusted := h.trustOwnKey(t)
+	token := h.mustRun(t, "sign", "-key-stdin", "-draft", writeDraft(t, map[string][]byte{claimsFileName: encodeClaims(t, buildClaims(expiresAt, nil))}))
+	file := writeFile(t, licenseFileName, []byte(token))
 
-	out := h.mustRun(t, "issue-byoc", "-key-stdin", "-customer", "acme", "-deployment-id", "acme-prod", "-tenant-id", tenantID,
-		"-products", "kura", "-expires-at", expiresAt.Format(time.RFC3339), "-out-dir", dir)
+	out := h.mustRun(t, "verify", "-file", file, "-trusted-keys", trusted, "-at", notBefore.Format(time.RFC3339))
+	if strings.Contains(out, "registry_sha256") {
+		t.Fatalf("license = %s", out)
+	}
+	_, err := h.run("verify", "-file", file, "-trusted-keys", trusted, "-at", notBefore.Format(time.RFC3339), "-tenants-file", writeFile(t, tenantsFileName, buildTenantsFile(t, 7)))
+	if !errors.Is(err, license.ErrRegistryMismatch) {
+		t.Fatalf("license without a hash with a tenants file: %v", err)
+	}
+}
 
-	var summary byocSummary
-	if err := json.Unmarshal([]byte(out), &summary); err != nil {
-		t.Fatal(err)
+func TestSignRefusesADraftThatDoesNotFit(t *testing.T) {
+	tenants := buildTenantsFile(t, 7)
+	claims := encodeClaims(t, buildClaims(expiresAt, tenants))
+	notRecords := []byte("{}\n")
+	unknown := bytes.Replace(claims, []byte("{"), []byte(`{"plugins":["pix"],`), 1)
+	cases := map[string]struct {
+		files map[string][]byte
+		want  string
+	}{
+		"another tenants file":   {map[string][]byte{claimsFileName: claims, tenantsFileName: buildTenantsFile(t, 8)}, "not the one of the license"},
+		"one more space":         {map[string][]byte{claimsFileName: claims, tenantsFileName: append(bytes.Clone(tenants), ' ')}, "not the one of the license"},
+		"no tenants file":        {map[string][]byte{claimsFileName: claims}, "there is no tenants.json"},
+		"no hash in the claims":  {map[string][]byte{claimsFileName: encodeClaims(t, buildClaims(expiresAt, nil)), tenantsFileName: tenants}, "no registry_sha256"},
+		"tenants file unusable":  {map[string][]byte{claimsFileName: encodeClaims(t, buildClaims(expiresAt, notRecords)), tenantsFileName: notRecords}, "not a JSON array"},
+		"no claims":              {map[string][]byte{tenantsFileName: tenants}, "claims.json"},
+		"claim we do not know":   {map[string][]byte{claimsFileName: unknown, tenantsFileName: tenants}, "plugins"},
+		"claims that end before": {map[string][]byte{claimsFileName: encodeClaims(t, buildClaims(notBefore, tenants)), tenantsFileName: tenants}, "expires_at"},
 	}
-	if summary.TenantID != tenantID || summary.KeyID == "" || len(summary.Files) != 2 || !summary.NotBefore.Equal(issuedAt) {
-		t.Fatalf("summary = %+v", summary)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(buildPEMKey(t, true))
+			out, err := h.run("sign", "-key-stdin", "-draft", writeDraft(t, tc.files))
+			if err == nil || !strings.Contains(err.Error(), tc.want) || out != "" {
+				t.Fatalf("out = %q, err = %v, want %q", out, err, tc.want)
+			}
+		})
 	}
-	for _, name := range []string{licenseFileName, tenantsFileName} {
-		info, err := os.Stat(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Mode().Perm() != 0o600 {
-			t.Fatalf("%s mode = %v", name, info.Mode().Perm())
-		}
+}
+
+func TestIssueForATenantsFileAndVerifyThePair(t *testing.T) {
+	h := newHarness(buildPEMKey(t, true))
+	trusted := h.trustOwnKey(t)
+	tenants := buildTenantsFile(t, 1)
+	tenantsPath, file := writeFile(t, tenantsFileName, tenants), filepath.Join(t.TempDir(), licenseFileName)
+	h.mustRun(t, "issue", "-key-stdin", "-customer", "dev", "-deployment-id", "dev", "-products", "kura", "-tenants-file", tenantsPath,
+		"-expires-at", expiresAt.Format(time.RFC3339), "-out", file)
+
+	h.mustRun(t, "verify", "-file", file, "-trusted-keys", trusted, "-tenants-file", tenantsPath)
+	_, err := h.run("verify", "-file", file, "-trusted-keys", trusted, "-tenants-file", writeFile(t, tenantsFileName, bytes.TrimSpace(tenants)))
+	if !errors.Is(err, license.ErrRegistryMismatch) {
+		t.Fatalf("tenants file without its last newline: %v", err)
 	}
-	if strings.Contains(h.logs.String(), "PRIVATE KEY") || !strings.Contains(h.logs.String(), "byoc package issued") {
-		t.Fatalf("logs = %q", h.logs)
-	}
-	if _, err := h.run("issue-byoc", "-key-stdin", "-customer", "acme", "-deployment-id", "acme-prod", "-tenant-id", tenantID,
-		"-products", "kura", "-expires-at", expiresAt.Format(time.RFC3339), "-out-dir", dir); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("second issue into the same dir: %v", err)
+	h.logs.Reset()
+	out := h.mustRun(t, "verify", "-file", file, "-trusted-keys", trusted)
+	if !strings.Contains(out, license.HashRegistry(tenants)) || !strings.Contains(h.logs.String(), "was not checked") {
+		t.Fatalf("verify without the tenants file = %s, logs %q", out, h.logs)
 	}
 }
 
 func TestTamperedLicenseIsRefused(t *testing.T) {
 	h := newHarness(buildPEMKey(t, false))
 	trusted := h.trustOwnKey(t)
-	file := filepath.Join(h.issueBYOC(t, expiresAt), licenseFileName)
+	file, _ := h.signDraft(t, expiresAt)
 	raw, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +311,7 @@ func TestTamperedLicenseIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	forged := bytes.Replace(payload, []byte(`"products":["kura","nagare"]`), []byte(`"products":["kura","nagare","kanri"]`), 1)
+	forged := bytes.Replace(payload, []byte(`"products":["kura"]`), []byte(`"products":["kura","kanri"]`), 1)
 	if bytes.Equal(forged, payload) {
 		t.Fatalf("payload = %s", payload)
 	}
@@ -233,7 +334,7 @@ func TestTamperedLicenseIsRefused(t *testing.T) {
 func TestLicenseFromAnUntrustedKeyIsRefused(t *testing.T) {
 	h := newHarness(buildPEMKey(t, true))
 	other := newHarness(buildPEMKey(t, true))
-	file := filepath.Join(h.issueBYOC(t, expiresAt), licenseFileName)
+	file, _ := h.signDraft(t, expiresAt)
 
 	_, startErr := startChecker(t, other.trustOwnKey(t), file, notBefore.Add(time.Hour))
 	_, verifyErr := h.run("verify", "-file", file, "-trusted-keys", other.trustOwnKey(t))
@@ -247,7 +348,7 @@ func TestLicenseFromAnUntrustedKeyIsRefused(t *testing.T) {
 
 func TestReleaseKeysRefuseALicenseFromAnotherKey(t *testing.T) {
 	h := newHarness(buildPEMKey(t, true))
-	file := filepath.Join(h.issueBYOC(t, expiresAt), licenseFileName)
+	file, _ := h.signDraft(t, expiresAt)
 
 	_, err := h.run("verify", "-file", file, "-at", notBefore.Add(time.Hour).Format(time.RFC3339))
 	if !errors.Is(err, license.ErrInvalid) || !strings.Contains(err.Error(), "unknown key") {
@@ -258,7 +359,7 @@ func TestReleaseKeysRefuseALicenseFromAnotherKey(t *testing.T) {
 func TestExpiredLicenseBlocksAdminAndFailsVerify(t *testing.T) {
 	h := newHarness(buildPEMKey(t, false))
 	trusted := h.trustOwnKey(t)
-	file := filepath.Join(h.issueBYOC(t, expiresAt), licenseFileName)
+	file, _ := h.signDraft(t, expiresAt)
 
 	checker, err := startChecker(t, trusted, file, expiresAt.Add(time.Hour))
 	if err != nil {
@@ -278,7 +379,7 @@ func TestExpiredLicenseBlocksAdminAndFailsVerify(t *testing.T) {
 	}
 	out := h.mustRun(t, "verify", "-file", file, "-trusted-keys", trusted, "-at", notBefore.Format(time.RFC3339))
 	var l license.License
-	if err := json.Unmarshal([]byte(out), &l); err != nil || l.DeploymentID != "acme-prod" {
+	if err := json.Unmarshal([]byte(out), &l); err != nil || l.DeploymentID != tenantID {
 		t.Fatalf("verify = %s, %v", out, err)
 	}
 }
@@ -289,7 +390,7 @@ func TestIssueWritesOnlyTheLicense(t *testing.T) {
 	file := filepath.Join(t.TempDir(), licenseFileName)
 
 	stdout := h.mustRun(t, "issue", "-key-stdin", "-customer", "acme", "-deployment-id", "acme-saas", "-products", "kura",
-		"-plugins", "pix", "-expires-at", expiresAt.Format(time.RFC3339))
+		"-expires-at", expiresAt.Format(time.RFC3339))
 	h.mustRun(t, "issue", "-key-stdin", "-customer", "acme", "-deployment-id", "acme-saas", "-products", "kura",
 		"-expires-at", expiresAt.Format(time.RFC3339), "-out", file)
 
@@ -357,25 +458,9 @@ func TestKidPicksTheRingVersionToSignWith(t *testing.T) {
 	}
 }
 
-func TestWriteTenantsSuspendsWithoutTheKey(t *testing.T) {
-	h := newHarness("")
-	file := filepath.Join(t.TempDir(), tenantsFileName)
-
-	h.mustRun(t, "write-tenants", "-tenant-id", tenantID, "-products", "kura,nagare", "-tenant-status", "suspended", "-out", file)
-
-	records, err := registry.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(records) != 1 || records[0].Status != tenancy.StatusSuspended {
-		t.Fatalf("records = %+v", records)
-	}
-}
-
 func TestCommandErrors(t *testing.T) {
 	key := buildPEMKey(t, false)
-	licenseArgs := []string{"-customer", "acme", "-deployment-id", "d", "-products", "kura", "-expires-at", "2099-01-01T00:00:00Z"}
-	byoc := slices.Concat([]string{"issue-byoc", "-key-stdin", "-out-dir", t.TempDir()}, licenseArgs)
+	badTenants := writeFile(t, tenantsFileName, []byte("{}"))
 	cases := []struct {
 		name string
 		env  map[string]string
@@ -395,12 +480,11 @@ func TestCommandErrors(t *testing.T) {
 		{"bad expiry", nil, key, []string{"issue", "-key-stdin", "-expires-at", "tomorrow"}, "-expires-at"},
 		{"bad start", nil, key, []string{"issue", "-key-stdin", "-not-before", "today"}, "-not-before"},
 		{"bad flag", nil, key, []string{"issue", "-color"}, "color"},
-		{"byoc without dir", nil, key, slices.Concat([]string{"issue-byoc", "-key-stdin", "-tenant-id", tenantID}, licenseArgs), "-out-dir"},
-		{"byoc without tenant", nil, key, byoc, "-tenant-id is required"},
-		{"byoc bad tenant", nil, key, slices.Concat(byoc, []string{"-tenant-id", "acme"}), "not a UUID"},
-		{"byoc bad status", nil, key, slices.Concat(byoc, []string{"-tenant-id", tenantID, "-tenant-status", "paused"}), "unknown status"},
-		{"tenants without out", nil, "", []string{"write-tenants", "-tenant-id", tenantID, "-products", "kura"}, "-out"},
-		{"tenants without products", nil, "", []string{"write-tenants", "-tenant-id", tenantID, "-out", filepath.Join(t.TempDir(), "t.json")}, "-products"},
+		{"issue-byoc is gone", nil, key, []string{"issue-byoc", "-key-stdin"}, "unknown command"},
+		{"write-tenants is gone", nil, "", []string{"write-tenants"}, "unknown command"},
+		{"bad tenants file", nil, key, []string{"issue", "-key-stdin", "-tenants-file", badTenants}, "-tenants-file"},
+		{"sign without a draft", nil, key, []string{"sign", "-key-stdin"}, "-draft is required"},
+		{"sign what is not a zip", nil, key, []string{"sign", "-key-stdin", "-draft", badTenants}, "zip"},
 		{"bad verify time", nil, key, []string{"verify", "-file", "x", "-at", "now"}, "-at"},
 		{"missing trusted file", nil, key, []string{"verify", "-file", "x", "-trusted-keys", filepath.Join(t.TempDir(), "none.json")}, "no such file"},
 	}

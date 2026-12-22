@@ -6,14 +6,14 @@ Ferramentas de desenvolvimento e de entrega da Kumi num repositório só. Serve 
 
 - Dar a todo repositório as mesmas regras de contrato de API e de catálogo de erros (`kumi-apitools`, ADR 10).
 - Dar a todo repositório o mesmo CI, CD e release, por workflows reutilizáveis.
-- Emitir a licença da Kumi e o `tenants.json` do BYOC (`kumi-license`, ADR 22).
+- Assinar a licença da Kumi com a chave offline (`kumi-license`, ADR 22 e 39).
 - Emitir tokens para rodar um serviço local sem o Kagi (`dev-issuer`).
 
 | Pasta | O que é |
 |---|---|
 | `kumi-apitools/` | regras e geradores de contrato e de catálogo de erros (ADR 10), versionado pelas tags `kumi-apitools/vX.Y.Z` |
 | `dev-issuer/` | emissor de tokens só para rodar um serviço local (os `config/local.env` dos serviços apontam para ele); nunca para um ambiente |
-| `kumi-license/` | emissão interna da licença e do `tenants.json` do BYOC (ADR 22); não vai para o cliente |
+| `kumi-license/` | assinatura interna da licença, sobre o rascunho do Kanri (ADR 22 e 39); não vai para o cliente |
 | `examples/` | um serviço Go e um serviço Java mínimos com o contrato gerado do código e a chamada do `openapi-publish` |
 | `scripts/` | os scripts que os workflows chamam (`release/`, `openapi/`), a checagem das referências entre workflows e o `set-ci-secrets.sh` |
 
