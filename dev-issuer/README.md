@@ -31,5 +31,5 @@ Num cluster, os serviços só aceitam tokens do Kagi. Lá o token vem de um `cli
 `POST /oauth2/token` é um client credentials (RFC 6749 §4.4) para serviços da plataforma, como o Kanri chamando a `/v1` do Kagi. Aceita qualquer `client_id`/`client_secret` (Basic ou no form), emite `tid` = tenant da plataforma, `aud` = `audience` do form (padrão `DEV_ISSUER_AUDIENCE`), `scope` do form e validade de 1 h. Com o Kagi, só a URL do token muda.
 
 ```sh
-curl -s -u platform-kanri:dev -d grant_type=client_credentials -d audience=kagi -d scope=kagi:tenants:write http://localhost:8085/oauth2/token
+curl -s -u platform-kanri:dev -d grant_type=client_credentials -d audience=kagi -d scope=kagi:tenants:apply http://localhost:8085/oauth2/token
 ```
