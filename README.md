@@ -12,6 +12,7 @@ Ferramentas de desenvolvimento e de entrega da Kumi num repositório só. Serve 
 | Pasta | O que é |
 |---|---|
 | `kumi-apitools/` | regras e geradores de contrato e de catálogo de erros (ADR 10), versionado pelas tags `kumi-apitools/vX.Y.Z` |
+| `contract-gate/` | recusa, no `make pre-push` dos serviços, a quebra de contrato que nenhum commit justifica |
 | `dev-issuer/` | emissor de tokens só para rodar um serviço local (os `config/local.env` dos serviços apontam para ele); nunca para um ambiente |
 | `kumi-license/` | assinatura interna da licença, sobre o rascunho do Kanri (ADR 22 e 39); não vai para o cliente |
 | `examples/` | um serviço Go e um serviço Java mínimos com o contrato gerado do código e a chamada do `openapi-publish` |
@@ -19,7 +20,7 @@ Ferramentas de desenvolvimento e de entrega da Kumi num repositório só. Serve 
 
 ## Rodar e testar
 
-O repositório compila sem `go.work`. O `kumi-license` aponta as libs para `../../libs` com `replace`, então clone o repositório `libs` ao lado do `tools`.
+O repositório compila sem `go.work` e sem outro repositório ao lado. O `kumi-license` usa as libs pela versão publicada, como os serviços.
 
 ```bash
 gh auth setup-git
@@ -35,8 +36,12 @@ make lint test
 
 | Alvo | O que faz |
 |---|---|
-| `make lint` | lint do `kumi-apitools`, `shellcheck` nos scripts, `actionlint` nos workflows, `scripts/check-workflow-refs.sh`, e `gofmt` e `go vet` no `dev-issuer` e no `kumi-license` |
-| `make test` | testes do `kumi-apitools`, dos scripts de release e de OpenAPI (baixa o `vacuum` e o `oasdiff` fixados) e `go test -race` do `dev-issuer` e do `kumi-license` |
+| `make lint` | lint do `kumi-apitools`, `shellcheck` nos scripts, `actionlint` nos workflows, `scripts/check-workflow-refs.sh`, e `gofmt` e `go vet` no `contract-gate`, no `dev-issuer` e no `kumi-license` |
+| `make test` | testes do `kumi-apitools`, dos scripts de release e de OpenAPI (baixa o `vacuum` e o `oasdiff` fixados) e `go test -race` do `contract-gate`, do `dev-issuer` e do `kumi-license` |
+| `make vuln secrets` | `govulncheck` nos módulos Go e `gitleaks` nos commits que ainda não estão na `develop` |
+| `make pre-push` | tudo o que está acima, depois de conferir as versões das ferramentas |
+
+Antes de todo push na `develop` que mude mais que Markdown, rode `make pre-push`, já com o `git pull --rebase` feito. Não precisa de Docker.
 
 Cada ferramenta Go também roda sozinha, de dentro da pasta dela: `GOWORK=off go test ./...`. Como usar cada uma está no README da pasta. O CI (`.github/workflows/ci.yml`) chama o `go-ci.yml` deste repositório em todo PR e push na `develop`.
 
@@ -52,14 +57,15 @@ Os workflows de `.github/workflows` são chamados pelo `ci.yml` de cada reposit�
 | `openapi-publish.yml` | exporta o OpenAPI que o binário serve; confere drift contra o contrato, vacuum e oasdiff contra a versão publicada em `kumi-blocks/kumi-api-docs`. No PR só confere; no push na `develop`, quando o contrato mudou, abre ou atualiza o PR `openapi/<serviço>` no repositório de docs (ADR 10 e 38; exemplos em `examples/`). Mostra quem ganha ou perde acesso a cada rota; quando alguém ganha, o PR de docs leva a etiqueta `access-widened`, sai do auto-merge e espera a aprovação do dono do acesso (ADR 42) |
 | `release-pipeline.yml` | release por PR `develop` → `main` com `Release X.Y.Z` no título: valida, cria tags e a release do GitHub, publica os artefatos (seção [Release](#release)) |
 
-### Regra de merge
+### Regra de push
 
-Lint e testes rodam só no PR para a `develop` (e no PR de hotfix para a `main`). O push na `develop` só constrói e publica a imagem e promove o ambiente: não repete as verificações do PR. Por isso, antes de cada merge, quem faz o merge:
+Trabalhamos com push direto na `develop`. Quem faz o push roda antes o `make pre-push` do repositório, que faz tudo o que o CI faz mais as suítes que precisam de Docker. O CI do push repete só build, lint e testes de unidade: a integração não roda no GitHub, para poupar minutos do Actions.
 
-1. atualiza o branch do PR com a `develop`;
-2. só faz o merge com o CI do PR verde nesse commit, ou com uma verificação local equivalente registrada no PR.
+Quebrar um contrato é permitido, mas nunca sem querer. O `make contract-gate` de cada serviço compara o contrato com o da `develop` e recusa a quebra sem motivo. O motivo vai no fim da mensagem do commit que quebra e fica no histórico:
 
-Um PR desatualizado ou vermelho não entra: nenhum CI depois do merge pega o que ele quebrar.
+```
+Api-Breaking: o campo saiu porque o extrato já traz o saldo
+```
 
 ## Release
 

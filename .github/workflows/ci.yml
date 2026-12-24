@@ -22,6 +22,8 @@ jobs:
     uses: ./.github/workflows/go-ci.yml
     with:
       go-version-file: kumi-apitools/go.mod
+      targets: lint test
+      run-on-push: true
     secrets: inherit
 
   ci-ok:
