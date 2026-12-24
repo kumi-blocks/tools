@@ -36,7 +36,7 @@ make lint test
 
 | Alvo | O que faz |
 |---|---|
-| `make lint` | lint do `kumi-apitools`, `shellcheck` nos scripts, `actionlint` nos workflows, `scripts/check-workflow-refs.sh`, e `gofmt` e `go vet` no `contract-gate`, no `dev-issuer` e no `kumi-license` |
+| `make lint` | lint do `kumi-apitools`, `shellcheck` nos scripts, `actionlint` nos workflows, `scripts/check-workflow-refs.sh` (que também recusa action de terceiros sem o commit fixado), e `gofmt` e `go vet` no `contract-gate`, no `dev-issuer` e no `kumi-license` |
 | `make test` | testes do `kumi-apitools`, dos scripts de release e de OpenAPI (baixa o `vacuum` e o `oasdiff` fixados) e `go test -race` do `contract-gate`, do `dev-issuer` e do `kumi-license` |
 | `make vuln secrets` | `govulncheck` nos módulos Go e `gitleaks` nos commits que ainda não estão na `develop` |
 | `make pre-push` | tudo o que está acima, depois de conferir as versões das ferramentas |

@@ -17,7 +17,7 @@ in an ADR, never here. A new line here must name something an agent would get wr
 - Each of `contract-gate`, `dev-issuer`, `kumi-license`, `kumi-apitools` and `examples/service-go` is its own Go module. Build and test with `GOWORK=off`, never through a workspace `go.work`.
 - Services pin `kumi-apitools` by version and `mk/api.mk` refuses a copy whose `kumi-apitools/VERSION` differs from the pin. A change there ships only by bumping `VERSION`, which the release turns into the tag `kumi-apitools/vX.Y.Z`.
 - Services run `contract-gate` with `go run ...@<pseudo-version>`. A change there reaches them only when their `CONTRACT_GATE_VERSION` moves.
-- The workflows in `.github/workflows` are called by the `ci.yml`, `cd.yml` and `release.yml` of every other repository. Renaming or removing an input breaks all of them. `scripts/check-workflow-refs.sh` (in `make lint`) checks that every `kumi-blocks/tools/...@ref` call names a ref, a file and inputs that exist.
+- The workflows in `.github/workflows` are called by the `ci.yml`, `cd.yml` and `release.yml` of every other repository. Renaming or removing an input breaks all of them. `scripts/check-workflow-refs.sh` (in `make lint`) checks that every `kumi-blocks/tools/...@ref` call names a ref, a file and inputs that exist, and that every other action is pinned by commit.
 - Docs are in Portuguese. Code, comments and commit messages are in English.
 
 # Gotchas

@@ -88,7 +88,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
@@ -96,7 +96,7 @@ jobs:
       - &tools
         name: Release scripts from kumi-tools@${{ inputs.tools-ref }}
         if: github.repository != 'kumi-blocks/tools'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kumi-blocks/tools
           ref: ${{ inputs.tools-ref }}
@@ -119,20 +119,20 @@ jobs:
       - name: Released kumi-blocks dependencies
         run: '"$SCRIPTS/gomod.sh"'
       - if: inputs.api-breaking
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ inputs.go-version == '' && (inputs.go-version-file || 'go.mod') || '' }}
           go-version: ${{ inputs.go-version }}
           cache: false
       - if: inputs.api-breaking
         name: Restore kumi tools
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kumi
           key: kumi-cache-check-${{ runner.os }}-${{ hashFiles('**/Makefile') }}
           restore-keys: kumi-cache-check-${{ runner.os }}-
       - if: inputs.api-breaking && inputs.setup-buf
-        uses: bufbuild/buf-action@v1
+        uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           version: 1.75.0
           setup_only: true
@@ -182,7 +182,7 @@ jobs:
       MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
@@ -216,7 +216,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           "$SCRIPTS/tags.sh"
       - if: inputs.go-modules
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           cache: false
@@ -237,7 +237,7 @@ jobs:
           "$SCRIPTS/proxy-warm.sh"
           echo "Go modules at \`${VERSION}\`: ${MODULES}" >>"$GITHUB_STEP_SUMMARY"
       - if: inputs.charts-dir != ''
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.3
       - name: Charts
@@ -302,7 +302,7 @@ jobs:
           gh release create "v${VERSION}" --verify-tag --title "${VERSION}" --generate-notes --notes "$notes" "${args[@]}"
       - id: release-token
         if: startsWith(github.head_ref, 'hotfix/') && env.KUMI_APP_ID != ''
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.KUMI_APP_ID }}
           private-key: ${{ secrets.KUMI_APP_PRIVATE_KEY }}
@@ -339,12 +339,12 @@ jobs:
       KUMI_MAVEN_TOKEN: ${{ github.token }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - if: inputs.prebuild-target != ''
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: ${{ inputs.java-version }}
@@ -353,7 +353,7 @@ jobs:
           server-username-env-var: GITHUB_ACTOR
           server-password-env-var: KUMI_MAVEN_TOKEN
       - if: inputs.prebuild-target != '' && (inputs.go-version-file != '' || inputs.go-version != '')
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ inputs.go-version-file }}
           go-version: ${{ inputs.go-version }}
@@ -371,14 +371,14 @@ jobs:
             [ -n "$version" ] || version=$(sed -nE 's/^go ([0-9.]+)$/\1/p' go.mod)
           fi
           echo "version=${version}" >>"$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Build and push ${{ matrix.image.name }}:${{ github.event.pull_request.head.sha }}
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.image.context || '.' }}
           target: ${{ matrix.image.target || '' }}
@@ -427,7 +427,7 @@ jobs:
         run: test -n "$APP_ID" || { echo "::error::pass KUMI_APP_ID and KUMI_APP_PRIVATE_KEY (the org secrets) to this workflow"; exit 1; }
       - id: gitops-token
         if: inputs.gitops-file != ''
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.KUMI_APP_ID }}
           private-key: ${{ secrets.KUMI_APP_PRIVATE_KEY }}
@@ -435,7 +435,7 @@ jobs:
           repositories: kumi-gitops
           permission-contents: write
       - if: inputs.gitops-file != ''
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kumi-blocks/kumi-gitops
           ref: develop
@@ -443,7 +443,7 @@ jobs:
           path: kumi-gitops
       - if: inputs.gitops-file != ''
         name: Release scripts from kumi-tools@${{ inputs.tools-ref }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kumi-blocks/tools
           ref: ${{ github.repository == 'kumi-blocks/tools' && github.event.pull_request.merge_commit_sha || inputs.tools-ref }}
@@ -480,19 +480,19 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.release.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           persist-credentials: false
       - *tools
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: ${{ inputs.java-version }}
           cache: maven
           overwrite-settings: false
       - if: inputs.go-version-file != '' || inputs.go-version != ''
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ inputs.go-version-file }}
           go-version: ${{ inputs.go-version }}
@@ -561,7 +561,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false

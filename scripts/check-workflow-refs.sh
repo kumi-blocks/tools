@@ -7,6 +7,12 @@ trap 'rm -rf "$work"' EXIT
 git init -q "$work/refs"
 status=0
 
+# a tag of someone else's action can move to other code, a commit cannot
+if grep -nE '^[^#]*uses:' .github/workflows/*.yml | grep -vE 'uses: +(\./|kumi-blocks/)' | grep -vE '@[0-9a-f]{40} +# v[0-9]'; then
+  echo "::error::pin the actions above by commit, with the version in a comment: uses: owner/action@<commit> # vX.Y.Z"
+  status=1
+fi
+
 for wf in .github/workflows/*.yml; do
   while IFS=$'\t' read -r job target; do
     [ -n "$target" ] || continue

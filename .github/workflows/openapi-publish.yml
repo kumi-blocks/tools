@@ -121,18 +121,18 @@ jobs:
           publish=false
           if [[ "$EVENT" =~ ^(push|workflow_dispatch)$ ]] && [ "$REF" = "refs/heads/${PUBLISH_BRANCH}" ]; then publish=true; fi
           echo "publish=${publish}" >>"$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: service
           persist-credentials: false
       - if: inputs.libs-ref != ''
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kumi-blocks/libs
           ref: ${{ inputs.libs-ref }}
           path: libs
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kumi-blocks/tools
           ref: ${{ inputs.tools-ref }}
@@ -172,12 +172,12 @@ jobs:
             exit 1
           fi
       - if: inputs.language == 'go'
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: service/${{ inputs.go-version-file }}
           cache: false
       - if: inputs.language == 'java'
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: ${{ inputs.java-version }}
@@ -187,7 +187,7 @@ jobs:
           server-username-env-var: GITHUB_ACTOR
           server-password-env-var: KUMI_MAVEN_TOKEN
       - if: inputs.language == 'java'
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           cache: false
@@ -220,7 +220,7 @@ jobs:
           "$GITHUB_WORKSPACE/.kumi-tools/scripts/openapi/check.sh" || status=$?
           cat "$OUT_DIR/summary.md" >>"$GITHUB_STEP_SUMMARY"
           exit "$status"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: openapi-${{ inputs.service }}
@@ -255,7 +255,7 @@ jobs:
           echo "::error::pass KUMI_APP_ID and KUMI_APP_PRIVATE_KEY: the org App, installed on ${{ inputs.docs-repository }} with contents and pull requests write"
           exit 1
       - id: docs-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.KUMI_APP_ID }}
           private-key: ${{ secrets.KUMI_APP_PRIVATE_KEY }}
@@ -263,21 +263,21 @@ jobs:
           repositories: ${{ needs.check.outputs.docs-name }}
           permission-contents: write
           permission-pull-requests: write
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kumi-blocks/tools
           ref: ${{ inputs.tools-ref }}
           path: .kumi-tools
           sparse-checkout: scripts/openapi
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.docs-repository }}
           ref: ${{ inputs.docs-branch }}
           path: .api-docs
           token: ${{ steps.docs-token.outputs.token }}
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openapi-${{ inputs.service }}
           path: ${{ env.OUT_DIR }}

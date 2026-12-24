@@ -80,7 +80,7 @@ jobs:
         run: |
           echo "::error::cd publishes snapshots of develop only, not ${REF}; finals come from main through release-pipeline.yml"
           exit 1
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: Dockerfile
@@ -110,7 +110,7 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.plan.outputs.images) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Go version of go.mod
@@ -123,14 +123,14 @@ jobs:
             [ -n "$version" ] || version=$(sed -nE 's/^go ([0-9.]+)$/\1/p' go.mod)
           fi
           echo "version=${version}" >>"$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Build and push ${{ matrix.image.name }}:${{ env.TAG }} and :develop
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.image.context || '.' }}
           target: ${{ matrix.image.target || '' }}
@@ -162,18 +162,18 @@ jobs:
     outputs:
       version: ${{ steps.tags.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Release scripts from kumi-blocks/tools@${{ inputs.tools-ref }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kumi-blocks/tools
           ref: ${{ github.repository == 'kumi-blocks/tools' && github.sha || inputs.tools-ref }}
           path: .kumi-release-tools
           sparse-checkout: scripts/release
           persist-credentials: false
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           cache: false
@@ -212,14 +212,14 @@ jobs:
           APP_ID: ${{ secrets.KUMI_APP_ID }}
         run: test -n "$APP_ID" || { echo "::error::pass KUMI_APP_ID and KUMI_APP_PRIVATE_KEY (the org secrets) to this workflow"; exit 1; }
       - id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.KUMI_APP_ID }}
           private-key: ${{ secrets.KUMI_APP_PRIVATE_KEY }}
           owner: kumi-blocks
           repositories: kumi-gitops
           permission-contents: write
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kumi-blocks/kumi-gitops
           ref: develop
