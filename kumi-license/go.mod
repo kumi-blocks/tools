@@ -5,10 +5,10 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	github.com/kumi-blocks/libs/kumi-core/go v0.1.0
-	github.com/kumi-blocks/libs/kumi-keys/go v0.1.0
-	github.com/kumi-blocks/libs/kumi-license/go v0.1.0
-	github.com/kumi-blocks/libs/kumi-tenancy/go v0.1.0
+	github.com/kumi-blocks/libs/kumi-core/go v0.1.0-snapshot.1.0.20261224151008-6b43bd3d4808
+	github.com/kumi-blocks/libs/kumi-keys/go v0.1.0-snapshot.1.0.20261224151008-6b43bd3d4808
+	github.com/kumi-blocks/libs/kumi-license/go v0.1.0-snapshot.1.0.20261224151008-6b43bd3d4808
+	github.com/kumi-blocks/libs/kumi-tenancy/go v0.1.0-snapshot.1.0.20261224151008-6b43bd3d4808
 )
 
 require (
@@ -26,17 +26,3 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 )
-
-replace github.com/kumi-blocks/libs/kumi-core/go => ../../libs/kumi-core/go
-
-replace github.com/kumi-blocks/libs/kumi-events/go => ../../libs/kumi-events/go
-
-replace github.com/kumi-blocks/libs/kumi-keys/go => ../../libs/kumi-keys/go
-
-replace github.com/kumi-blocks/libs/kumi-license/go => ../../libs/kumi-license/go
-
-replace github.com/kumi-blocks/libs/kumi-store/go => ../../libs/kumi-store/go
-
-replace github.com/kumi-blocks/libs/kumi-tenancy/go => ../../libs/kumi-tenancy/go
-
-replace github.com/kumi-blocks/libs/kumi-testkit/go => ../../libs/kumi-testkit/go
